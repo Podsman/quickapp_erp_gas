@@ -2017,7 +2017,7 @@ function accountingGetBalanceSheet(year, period, branch, token) {
     }
 
     var inventoryValue = 0;
-    var prodSheet = spreadsheet.getSheetByName('Query result');
+    var prodSheet = (spreadsheet.getSheetByName('Export') || spreadsheet.getSheetByName('Query result'));
     if (prodSheet && prodSheet.getLastRow() > 1) {
       var pData = prodSheet.getDataRange().getValues();
       var pMap = accountingBuildHeaderMap_(pData[0]);

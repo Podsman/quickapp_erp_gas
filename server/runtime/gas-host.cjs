@@ -192,7 +192,7 @@ class GasHostPool {
       case 'lock.release':
         return this.storage.releaseLock(payload.lockId);
       case 'documents.renderPdf':
-        return require('./document-pdf.cjs').renderPdf(payload.blocks);
+        return require('./document-pdf.cjs').renderPdf(payload.blocks, payload.footer);
       case 'files.save':
         return this.storage.saveFile({
           fileId: payload.fileId,

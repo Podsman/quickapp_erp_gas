@@ -98,8 +98,8 @@ function partnersExtractMasterVendors_() {
     if (typeof getMasterSpreadsheet === 'function') {
       var masterSs = getMasterSpreadsheet();
       if (masterSs) {
-        var sheetName = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Query result';
-        sheet = masterSs.getSheetByName(sheetName) || masterSs.getSheetByName('Query result') || masterSs.getSheetByName('query result');
+        var sheetName = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Export';
+        sheet = masterSs.getSheetByName(sheetName) || masterSs.getSheetByName('Export') || masterSs.getSheetByName('Query result');
       }
     }
     if (!sheet && typeof getMasterDataSheet_ === 'function') {
@@ -108,8 +108,8 @@ function partnersExtractMasterVendors_() {
     if (!sheet) {
       var ss = partnersGetSpreadsheet_();
       if (ss) {
-        var sheetName2 = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Query result';
-        sheet = ss.getSheetByName(sheetName2) || ss.getSheetByName('Query result') || ss.getSheetByName('query result');
+        var sheetName2 = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Export';
+        sheet = ss.getSheetByName(sheetName2) || ss.getSheetByName('Export') || ss.getSheetByName('Query result');
       }
     }
     if (!sheet || sheet.getLastRow() < 2) return vendors;

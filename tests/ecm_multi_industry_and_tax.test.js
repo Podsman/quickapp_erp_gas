@@ -101,6 +101,7 @@ function createDOMContext() {
                                 found: true,
                                 source: 'Cổng Thuế Nhà nước (Google Cloud)',
                                 name: 'CÔNG TY TNHH TEST BACKEND',
+                                nameEn: 'TEST BACKEND COMPANY LIMITED',
                                 address: '123 Phố Huế, Hà Nội',
                                 representative: 'Nguyễn Văn Backend'
                             });
@@ -232,7 +233,33 @@ test('Resilient Multi-Tier Tax Lookup: CRM data, branch 13-to-10 fallback, and b
     context.lookupTaxForParty('B', true);
     await new Promise(r => setTimeout(r, 30));
 
-    // Backend proxy should have been invoked and set party data
+    // Backend proxy should have been invoked and set party data including English name
     assert.equal(makeElement('contractCustomer').value, 'CÔNG TY TNHH TEST BACKEND');
+    assert.equal(makeElement('partyBNameEn').value, 'TEST BACKEND COMPANY LIMITED');
     assert.equal(makeElement('contractAddress').value, '123 Phố Huế, Hà Nội');
+
+    // 3. Direct VietQR lookup populates Party B English name from internationalName
+    makeElement('partyBNameEn').value = '';
+    partyBInput.value = '0100112140';
+    context.fetch = async function () {
+        return {
+            ok: true,
+            async json() {
+                return {
+                    code: '00',
+                    data: {
+                        id: '0100112140',
+                        name: 'NGÂN HÀNG MIZUHO BANK, LTD.- CHI NHÁNH THÀNH PHỐ HÀ NỘI',
+                        internationalName: 'MIZUHO BANK CO.LTD – HANOI BRANCH',
+                        address: 'Tầng 12, Tòa nhà CornerStone, 16 Phan Chu Trinh, Hà Nội',
+                        representative: 'Katsuhiko Watanabe'
+                    }
+                };
+            }
+        };
+    };
+    context.lookupTaxForParty('B', true);
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(makeElement('contractCustomer').value, 'NGÂN HÀNG MIZUHO BANK, LTD.- CHI NHÁNH THÀNH PHỐ HÀ NỘI');
+    assert.equal(makeElement('partyBNameEn').value, 'MIZUHO BANK CO.LTD – HANOI BRANCH');
 });

@@ -249,13 +249,13 @@ test('warehouseNormalizeDateString_ normalizes MM/DD/YYYY, DD/MM/YYYY, and YYYY-
     assert.equal(context.warehouseNormalizeDateString_('invalid-date'), '');
 });
 
-test('purchaseGetVendorMasterData requires Query result instead of sample Partners rows', () => {
+test('purchaseGetVendorMasterData requires Export sheet instead of sample Partners rows', () => {
     const { context } = createHarness();
     savePartner(context, { name: 'Sample-only supplier', type: 'NCC' });
     const res = context.purchaseGetVendorMasterData();
     assert.equal(res.success, false);
     assert.equal(res.code, 'MASTER_VENDOR_READ_FAILED');
-    assert.match(res.message, /Query result/);
+    assert.match(res.message, /Export/);
 });
 
 test('modal_warehouse.html and js_module_warehouse.html contain Partner CSDL elements and handlers', () => {

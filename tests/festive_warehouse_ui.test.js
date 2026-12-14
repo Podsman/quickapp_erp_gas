@@ -2164,3 +2164,419 @@ test('Festive Order: Keeps duplicate SKU rows separate with newest on top and su
     assert.ok(addedVoucherRows.some(r => r.note === 'SO-HANATBP_FESTIVE-000001A' && r.code === 'SKU-WINE'));
     assert.ok(addedVoucherRows.some(r => r.note === 'SO-HANATBP_FESTIVE-000001B' && r.code === 'SKU-WINE' && r.qty === 4));
 });
+
+test('Festive Contract CRUD & ERP Dynamic Export Studio: edit, delete, presets, loading state, and direct download', async () => {
+    const sampleContracts = [
+        {
+            contractId: 'CID-EDIT-1',
+            contractNumber: 'HD-HAMPER-20261211-001',
+            contractDate: '2026-12-11',
+            festiveWarehouse: 'HANATBP_FESTIVE',
+            customer: 'NGÂN HÀNG MIZUHO BANK, LTD.',
+            taxCode: '100112140',
+            address: 'Số 10 Phan Chu Trinh, Hà Nội',
+            phone: '02439360000',
+            email: 'ops@mizuho.example',
+            contractAmount: 104671000,
+            advancePercent: 50,
+            advanceAmount: 52335500,
+            balanceAmount: 52335500,
+            penaltyPercent: 8,
+            termDays: 7,
+            status: 'SAVED',
+            partyA: {
+                name: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU',
+                nameEn: 'GOURMET DISTRIBUTION CO., LTD',
+                taxCode: '0311187079',
+                email: 'hidden-partya@example.com',
+                address: '41 Thảo Điền, TP.HCM',
+                representative: 'SEBASTIEN LESTANG',
+                position: 'Tổng Điều Hành',
+                bankAccountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                bankName: 'VIETCOMBANK',
+                bankAccountNumber: '0071000912731'
+            },
+            partyB: {
+                name: 'NGÂN HÀNG MIZUHO BANK, LTD.',
+                taxCode: '100112140',
+                representative: 'NGUYỄN THỊ PHƯƠNG THẢO',
+                position: 'Trưởng phòng',
+                address: 'Số 10 Phan Chu Trinh, Hà Nội'
+            },
+            terms: [{ titleVi: 'ĐIỀU 3: GIAO HÀNG', titleEn: 'ARTICLE 3: DELIVERY', textVi: 'Giao hàng nội thành.', textEn: 'Inner city delivery.' }]
+        }
+    ];
+
+    const { context, element } = createDashboardContext({
+        success: true,
+        warehouses: [{ code: 'HANATBP_FESTIVE', name: 'Store Hanoi Centre' }]
+    });
+
+    const appendedAnchors = [];
+    const revokedUrls = [];
+    const origCreateElement = context.document.createElement;
+    context.document.createElement = function (tag) {
+        const el = origCreateElement.call(this, tag);
+        el.click = function () {};
+        return el;
+    };
+    context.document.body = {
+        appendChild(node) { appendedAnchors.push(node); },
+        removeChild() {}
+    };
+    context.URL = {
+        createObjectURL() { return 'blob:erp-doc-123'; },
+        revokeObjectURL(u) { revokedUrls.push(u); }
+    };
+    context.Blob = Blob;
+
+    const dialog = element('festiveDocumentDialog');
+    dialog.dataset = {};
+    dialog.open = false;
+    dialog.showModal = function () { this.open = true; };
+    dialog.close = function () { this.open = false; };
+
+    const linkDialog = element('festiveDocumentLink');
+    linkDialog.showModal = function () { this.open = true; };
+    linkDialog.close = function () { this.open = false; };
+    linkDialog.querySelector = () => ({ replaceChildren() {} });
+
+    const btnPdf = element('btnFestiveExportPdf');
+    btnPdf.disabled = false;
+    btnPdf.innerHTML = '<span>Tải về PDF (.pdf)</span>';
+    const btnDocx = element('btnFestiveExportDocx');
+    btnDocx.disabled = false;
+    btnDocx.innerHTML = '<span>Tải về Word (.docx)</span>';
+    const btnSave = element('btnSaveFestiveContract');
+    btnSave.disabled = false;
+    btnSave.innerHTML = '<span id="btnSaveFestiveContractLabel">Save Contract</span>';
+    const btnDelConfirm = element('btnConfirmDeleteFestiveContract');
+    btnDelConfirm.disabled = false;
+    btnDelConfirm.innerHTML = '<span>Xóa vĩnh viễn</span>';
+    const btnAppSave = element('btnSaveFestiveAppendix');
+    btnAppSave.disabled = false;
+    btnAppSave.innerHTML = 'Lưu phụ lục';
+    const btnAppDelConfirm = element('btnConfirmDeleteFestiveAppendix');
+    btnAppDelConfirm.disabled = false;
+    btnAppDelConfirm.innerHTML = '<span>Xóa phụ lục</span>';
+
+    const toasts = [];
+    context.showToast = (msg, type) => toasts.push({ msg, type });
+
+    const savedPayloads = [];
+    const savedAppendices = [];
+    const exportedAppendices = [];
+    const deletedAppendixIds = [];
+    const deletedIds = [];
+    const fetchedUrls = [];
+    let pendingExportSuccess = null;
+
+    context.fetch = async function (url, opts) {
+        fetchedUrls.push({ url, auth: opts?.headers?.Authorization });
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: (h) => h.toLowerCase() === 'x-original-file-name' ? encodeURIComponent('De_nghi_thanh_toan.pdf') : null },
+            async blob() { return new Blob(['%PDF-1.4 test'], { type: 'application/pdf' }); }
+        };
+    };
+
+    context.google = {
+        script: {
+            run: {
+                withSuccessHandler(fn) { this._success = fn; return this; },
+                withFailureHandler(fn) { this._fail = fn; return this; },
+                getFestiveContractWarehouses(token) {
+                    if (this._success) this._success({ success: true, warehouses: [{ code: 'HANATBP_FESTIVE', name: 'Store Hanoi Centre' }] });
+                },
+                getFestiveContracts(token, wh) {
+                    if (this._success) this._success({ success: true, contracts: sampleContracts.slice(), documents: [] });
+                },
+                saveFestiveContract(token, payload) {
+                    savedPayloads.push(payload);
+                    const updated = Object.assign({}, sampleContracts[0], payload, {
+                        contractId: payload.contractId || 'CID-NEW',
+                        status: payload.contractStatus || 'ACTIVE'
+                    });
+                    sampleContracts[0] = updated;
+                    if (this._success) this._success({ success: true, contract: updated });
+                },
+                getFestiveContract(token, id) {
+                    const found = sampleContracts.find(c => c.contractId === id);
+                    if (this._success) this._success(found ? { success: true, contract: found } : { success: false, message: 'NOT_FOUND' });
+                },
+                deleteFestiveContract(token, id) {
+                    deletedIds.push(id);
+                    const idx = sampleContracts.findIndex(c => c.contractId === id);
+                    if (idx >= 0) sampleContracts.splice(idx, 1);
+                    if (this._success) this._success({ success: true, contractId: id, message: 'Đã xóa hợp đồng thành công.' });
+                },
+                exportFestivePaymentRequest(token, id, format, amount, note, logo, opts) {
+                    pendingExportSuccess = () => this._success({
+                        success: true,
+                        fileId: 'FILE-PAY-1',
+                        url: '/api/files/FILE-PAY-1'
+                    });
+                },
+                getFestiveContractAppendices(token, contractId) {
+                    if (this._success) {
+                        this._success({
+                            success: true,
+                            appendices: savedAppendices.filter(a => a.contractId === contractId)
+                        });
+                    }
+                },
+                saveFestiveContractAppendix(token, payload) {
+                    const editId = String(payload && payload.appendixId || '').trim();
+                    if (editId) {
+                        const idx = savedAppendices.findIndex(a => a.appendixId === editId);
+                        if (idx >= 0) {
+                            savedAppendices[idx] = Object.assign({}, savedAppendices[idx], payload);
+                            if (this._success) this._success({ success: true, updated: true, appendix: savedAppendices[idx] });
+                            return;
+                        }
+                    }
+                    const created = Object.assign({ appendixId: 'APP-' + (savedAppendices.length + 1) }, payload);
+                    savedAppendices.push(created);
+                    if (this._success) this._success({ success: true, updated: false, appendix: created });
+                },
+                deleteFestiveContractAppendix(token, appendixId) {
+                    deletedAppendixIds.push(appendixId);
+                    const idx = savedAppendices.findIndex(a => a.appendixId === appendixId);
+                    const removed = idx >= 0 ? savedAppendices.splice(idx, 1)[0] : null;
+                    if (this._success) {
+                        this._success({
+                            success: true,
+                            appendixId,
+                            appendixNumber: removed ? removed.appendixNumber : appendixId,
+                            message: 'Đã xóa phụ lục thành công.'
+                        });
+                    }
+                },
+                exportFestiveContractAppendix(token, appendixId, format, logo) {
+                    exportedAppendices.push({ appendixId, format });
+                    if (this._success) {
+                        this._success({
+                            success: true,
+                            fileId: 'FILE-APP-1',
+                            url: '/api/files/FILE-APP-1'
+                        });
+                    }
+                }
+            }
+        }
+    };
+
+    vm.runInContext(readScript('js_module_festive_warehouse.html'), context);
+
+    // 1. Load contracts: verify date formatted DD/MM/YYYY, legacy 'SAVED' rendered as 'Hiệu lực', and Sửa/Xóa buttons rendered
+    context.openFestiveContractsModal('HANATBP_FESTIVE');
+    const tbodyHtml = element('festiveContractTableBody').innerHTML;
+    assert.ok(tbodyHtml.includes('11/12/2026'), 'Contract date should format cleanly as DD/MM/YYYY');
+    assert.ok(tbodyHtml.includes('Hiệu lực'), 'Legacy SAVED status must map to Hiệu lực instead of Đã thanh lý');
+    assert.doesNotMatch(tbodyHtml, /Đã thanh lý/);
+    assert.ok(tbodyHtml.includes('openEditFestiveContract(\'CID-EDIT-1\')'));
+    assert.ok(tbodyHtml.includes('openDeleteFestiveContractConfirm(\'CID-EDIT-1\')'));
+
+    // 2. Edit Contract flow
+    context.openEditFestiveContract('CID-EDIT-1');
+    assert.equal(element('festiveContractEditorModal').style.display, 'flex');
+    assert.equal(element('contractNumber').value, 'HD-HAMPER-20261211-001');
+    assert.equal(element('contractCustomer').value, 'NGÂN HÀNG MIZUHO BANK, LTD.');
+    assert.equal(element('partyATaxCode').value, '0311187079');
+    assert.match(element('btnSaveFestiveContractLabel').textContent, /Cập nhật/);
+
+    element('contractStatus').value = 'DELIVERING';
+    element('contractAdvancePercent').value = '60';
+    context.refreshFestiveContractCalculations();
+    context.saveFestiveContractFromForm(btnSave);
+    assert.equal(savedPayloads.length, 1);
+    assert.equal(savedPayloads[0].contractId, 'CID-EDIT-1');
+    assert.equal(savedPayloads[0].contractStatus, 'DELIVERING');
+    assert.equal(btnSave.disabled, false, 'Save button must re-enable after save completes');
+
+    // 3. Redesigned ERP Export Studio: Payment presets, words preview, mode switching, loading state & authenticated download
+    context.chooseFestiveDocument('payment', 'CID-EDIT-1');
+    assert.equal(dialog.open, true);
+    assert.equal(element('festiveDocumentHeading').textContent, 'Tạo giấy đề nghị thanh toán');
+    assert.equal(element('festivePaymentFields').hidden, false);
+    assert.equal(element('festiveLiquidationFields').hidden, true);
+    assert.match(element('festiveDocTotalDisplay').textContent, /104\.671\.000/);
+
+    context.applyFestivePaymentPreset('full');
+    assert.equal(Number(element('festiveRequestAmount').value), 104671000);
+    assert.match(element('festiveRequestAmountWords').textContent, /Một trăm linh bốn triệu/);
+
+    // Switch to Liquidation and back to Payment
+    context.switchFestiveDocumentKind('liquidation');
+    assert.equal(element('festiveLiquidationFields').hidden, false);
+    assert.equal(element('festivePaymentFields').hidden, true);
+    context.switchFestiveDocumentKind('payment');
+
+    // Trigger export -> button enters loading state and dialog stays open until RPC finishes
+    context.confirmFestiveDocument('PDF', btnPdf);
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(btnPdf.disabled, true, 'PDF button must show loading and be disabled while generating');
+    assert.equal(btnDocx.disabled, true, 'Sibling Word button must be disabled while generating');
+    assert.match(btnPdf.innerHTML, /fa-spinner/);
+    assert.equal(dialog.open, true, 'Dialog must remain open while generating');
+
+    // Complete async server response -> triggers authenticated fetch download, restores buttons, closes dialog
+    assert.ok(pendingExportSuccess);
+    pendingExportSuccess();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(fetchedUrls.length, 1);
+    assert.equal(fetchedUrls[0].url, '/api/files/FILE-PAY-1');
+    assert.equal(fetchedUrls[0].auth, 'Bearer valid-session');
+    assert.equal(appendedAnchors.length, 1);
+    assert.equal(appendedAnchors[0].download, 'De_nghi_thanh_toan.pdf');
+    assert.equal(btnPdf.disabled, false, 'PDF button must restore after download completes');
+    assert.equal(btnDocx.disabled, false, 'Word button must restore after download completes');
+    assert.equal(dialog.open, false, 'Dialog closes cleanly after export finishes');
+
+    // 3b. PLHD tab directly inside Print Studio: create + export PLHD cleanly
+    context.chooseFestiveDocument('appendix', 'CID-EDIT-1');
+    assert.equal(dialog.open, true);
+    assert.equal(element('festiveAppendixFields').hidden, false);
+    assert.equal(element('festivePaymentFields').hidden, true);
+    element('festiveDocAppendixNumber').value = 'PLHD-TEST-01';
+    element('festiveDocAppendixRevisedAmount').value = '120000000';
+    element('festiveDocAppendixNoteVi').value = 'Điều chỉnh giao 2 đợt.';
+    context.confirmFestiveDocument('DOCX', btnDocx);
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(savedAppendices.length, 1);
+    assert.equal(savedAppendices[0].appendixNumber, 'PLHD-TEST-01');
+    assert.equal(exportedAppendices.length, 1);
+    assert.equal(exportedAppendices[0].format, 'DOCX');
+    assert.equal(dialog.open, false);
+
+    // 3c. Quick-View Contract Detail modal: instant summary, collapsible clauses, A4 preview & appendices tab
+    context.openFestiveContractDetail('CID-EDIT-1');
+    assert.equal(element('festiveContractDetailModal').style.display, 'flex');
+    assert.equal(element('festiveContractDetailTitle').textContent, 'HD-HAMPER-20261211-001');
+    assert.equal(element('festiveContractDetailStatusBadge').textContent, 'Đang giao');
+    assert.match(element('festiveContractDetailSubtitle').textContent, /11\/12\/2026/);
+    const detailHtml = element('festiveContractDetailBody').innerHTML;
+    assert.ok(detailHtml.includes('0311187079'));
+    assert.ok(detailHtml.includes('100112140'));
+    assert.ok(detailHtml.includes('0071000912731'));
+    assert.match(detailHtml, /Một trăm linh bốn triệu/);
+    assert.ok(detailHtml.includes('ĐIỀU 1: NỘI DUNG HỢP ĐỒNG'));
+    assert.ok(detailHtml.includes('ĐIỀU 2: GIÁ CẢ VÀ PHƯƠNG THỨC THANH TOÁN'));
+    assert.ok(detailHtml.includes('ĐIỀU 3: GIAO HÀNG'));
+    assert.ok(detailHtml.includes('PLHD-TEST-01'), 'Overview tab must immediately show contract appendices');
+
+    context.switchFestiveContractDetailTab('preview');
+    assert.equal(element('festiveDetailPanelPreview').hidden, false);
+    assert.equal(element('festiveDetailPanelOverview').hidden, true);
+    const previewHtml = element('festiveContractA4Preview').innerHTML;
+    assert.ok(previewHtml.includes('HỢP ĐỒNG MUA BÁN'));
+    assert.ok(previewHtml.includes('SALE AND PURCHASE AGREEMENT'));
+    assert.ok(previewHtml.includes('1.1'));
+    assert.ok(previewHtml.includes('2.1'));
+    assert.ok(!previewHtml.includes('hidden-partya@example.com'), 'A4 preview must omit Party A email');
+    assert.ok(previewHtml.includes('CONG TY TNHH PHAN PHOI SANH DIEU'), 'A4 preview must show Vietnamese bank account holder');
+    assert.ok(previewHtml.includes('<div class="italic font-normal">GOURMET DISTRIBUTION CO., LTD</div>'), 'A4 preview must show italic non-bold English bank account holder');
+    assert.ok(previewHtml.includes('<div class="italic font-normal">Joint Stock Commercial Bank for Foreign Trade of Vietnam (VIETCOMBANK)</div>'), 'A4 preview must show italic non-bold English bank name');
+
+    context.switchFestiveContractDetailTab('appendices');
+    assert.equal(element('festiveDetailPanelAppendices').hidden, false);
+    assert.equal(element('festiveDetailAppendixCountBadge').textContent, '1');
+    assert.ok(element('festiveContractAppendixList').innerHTML.includes('PLHD-TEST-01'));
+
+    // Preview PLHD directly in A4 Preview tab
+    context.previewFestiveAppendixA4(savedAppendices[0].appendixId);
+    assert.equal(element('festiveDetailPanelPreview').hidden, false);
+    assert.ok(element('festiveContractA4Preview').innerHTML.includes('PHỤ LỤC HỢP ĐỒNG'));
+    assert.ok(element('festiveContractA4Preview').innerHTML.includes('CONTRACT ANNEX'));
+    assert.ok(element('festiveContractA4Preview').innerHTML.includes('PLHD-TEST-01'));
+
+    // Opening PLHD creation modal displays existing appendices with Sửa / Xóa actions
+    context.openNewFestiveContractAppendix();
+    assert.equal(element('festiveExistingAppendicesBox').hidden, false);
+    assert.ok(element('festiveExistingAppendicesInModal').innerHTML.includes('PLHD-TEST-01'));
+    assert.ok(element('festiveContractAppendixList').innerHTML.includes('openEditFestiveContractAppendix'));
+    assert.ok(element('festiveContractAppendixList').innerHTML.includes('openDeleteFestiveAppendixConfirm'));
+    context.closeFestiveContractAppendix();
+
+    // Edit PLHD flow
+    const createdAppId = savedAppendices[0].appendixId;
+    context.openEditFestiveContractAppendix(createdAppId);
+    assert.equal(element('festiveContractAppendixModal').style.display, 'flex');
+    assert.equal(element('festiveAppendixModalTitle').textContent, 'Chỉnh sửa phụ lục hợp đồng');
+    assert.equal(element('appendixNumber').value, 'PLHD-TEST-01');
+    element('appendixNumber').value = 'PLHD-TEST-01-EDITED';
+    element('appendixRevisedAmount').value = '135000000';
+    context.saveFestiveContractAppendixFromForm(btnAppSave);
+    assert.equal(element('festiveContractAppendixModal').style.display, 'none');
+    assert.equal(savedAppendices[0].appendixNumber, 'PLHD-TEST-01-EDITED');
+    assert.equal(savedAppendices[0].revisedAmount, 135000000);
+    assert.ok(element('festiveContractAppendixList').innerHTML.includes('PLHD-TEST-01-EDITED'));
+
+    // Delete PLHD flow
+    context.openDeleteFestiveAppendixConfirm(createdAppId);
+    assert.equal(element('festiveAppendixDeleteModal').style.display, 'flex');
+    assert.equal(element('deleteAppendixNumberText').textContent, 'PLHD-TEST-01-EDITED');
+    context.confirmDeleteFestiveAppendix(btnAppDelConfirm);
+    assert.deepEqual(deletedAppendixIds, [createdAppId]);
+    assert.equal(element('festiveAppendixDeleteModal').style.display, 'none');
+    assert.equal(element('festiveDetailAppendixCountBadge').textContent, '0');
+    assert.equal(savedAppendices.length, 0);
+
+    context.closeFestiveContractDetail();
+    assert.equal(element('festiveContractDetailModal').style.display, 'none');
+
+    // 3d. Hanoi warehouse accounts automatically share Hanoi Party A profile (even when systemConfig is empty)
+    context.systemConfig = {};
+    context.openNewFestiveContractModal();
+    assert.equal(element('contractWarehouse').value, 'HANATBP_FESTIVE');
+    assert.equal(element('partyATaxCode').value, '0311187079');
+    assert.equal(element('partyAName').value, 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU');
+    assert.equal(element('partyANameEn').value, 'GOURMET DISTRIBUTION COMPANY LIMITED');
+    assert.equal(element('partyARepresentative').value, 'NGUYỄN SƠN BÌNH');
+    assert.equal(element('partyAPosition').value, 'QUẢN LÝ VẬN HÀNH');
+    assert.equal(element('partyAAuthorization').value, '1811/AGM-UQ ngày 18/11/2026');
+    assert.equal(element('partyAAddress').value, '41 Thảo Điền, Phường An Khánh, Thành phố Hồ Chí Minh, Việt Nam');
+    assert.equal(element('partyABankAccountHolder').value, 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU');
+    assert.equal(element('partyABankName').value, 'Ngân hàng TMCP Ngoại Thương Việt Nam');
+    assert.equal(element('partyABankAccountNumber').value, '0071000912731');
+    context.closeFestiveContractEditor();
+
+    // 4. Delete Contract flow
+    context.openDeleteFestiveContractConfirm('CID-EDIT-1');
+    assert.equal(element('festiveContractDeleteModal').style.display, 'flex');
+    assert.equal(element('deleteContractNumberText').textContent, 'HD-HAMPER-20261211-001');
+    context.confirmDeleteFestiveContract(btnDelConfirm);
+    assert.deepEqual(deletedIds, ['CID-EDIT-1']);
+    assert.equal(element('festiveContractDeleteModal').style.display, 'none');
+    assert.equal(btnDelConfirm.disabled, false);
+});
+
+test('Contract modal z-index cascade ensures detail, PLHD, editor, and delete modals layer above contracts list', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'css_components.html'), 'utf8');
+    const ruleRe = /([^{}]+)\{([^}]*)\}/g;
+    const zById = {};
+    let m;
+    while ((m = ruleRe.exec(css)) !== null) {
+        const zMatch = /z-index:\s*(\d+)\s*!important/i.exec(m[2]);
+        if (!zMatch) continue;
+        const z = Number(zMatch[1]);
+        const ids = m[1].match(/#[A-Za-z0-9_-]+/g) || [];
+        ids.forEach(id => {
+            zById[id] = z;
+        });
+    }
+    assert.ok(zById['#festiveContractsModal'] > 0);
+    assert.ok(zById['#festiveContractEditorModal'] > zById['#festiveContractsModal'],
+        'Contract editor must stack above contracts list');
+    assert.ok(zById['#festiveContractDetailModal'] > zById['#festiveContractsModal'],
+        'Contract detail quick-view must stack above contracts list');
+    assert.ok(zById['#festiveContractAppendixModal'] > zById['#festiveContractDetailModal'],
+        'PLHD appendix modal must stack above contract detail and contracts list');
+    assert.ok(zById['#festiveClauseEditModal'] > zById['#festiveContractEditorModal'],
+        'Clause editor modal must stack above contract editor');
+    assert.ok(zById['#festiveContractDeleteModal'] > zById['#festiveContractDetailModal'],
+        'Contract delete confirmation must stack above contract detail and contracts list');
+    assert.ok(zById['#festiveAppendixDeleteModal'] > zById['#festiveContractAppendixModal'],
+        'PLHD delete confirmation must stack above PLHD modal');
+});

@@ -162,8 +162,8 @@ function releasedProductsUnitSheet_(createMissing) {
 function getReleasedProductPurchaseUnits(token) {
   try {
     var ss = getMasterSpreadsheet();
-    var source = ss && ss.getSheetByName('Query result');
-    if (!source) throw new Error('Không tìm thấy sheet Query result trong Master Data.');
+    var source = ss && (ss.getSheetByName('Export') || ss.getSheetByName('Query result'));
+    if (!source) throw new Error('Không tìm thấy sheet Export trong Master Data.');
     var lastColumn = source.getLastColumn();
     if (lastColumn < 1) throw new Error('Sheet Query result không có hàng tiêu đề.');
     var headers = source.getRange(1, 1, 1, lastColumn).getValues()[0].map(function(value) {
@@ -270,8 +270,8 @@ function releasedProductsParseCategory_(rawValue, level, parentId, parentCode) {
 
 function releasedProductsReadCategorySource_() {
   var ss = getMasterSpreadsheet();
-  var sheet = ss && ss.getSheetByName('Query result');
-  if (!sheet) throw new Error('Không tìm thấy sheet Query result trong Master Data.');
+  var sheet = ss && (ss.getSheetByName('Export') || ss.getSheetByName('Query result'));
+  if (!sheet) throw new Error('Không tìm thấy sheet Export trong Master Data.');
 
   var lastRow = sheet.getLastRow();
   var lastColumn = sheet.getLastColumn();
@@ -1159,7 +1159,7 @@ function releasedProductsResolveMasterSheetForImport_(createMissing) {
   }
   if (!ss) return null;
 
-  var sheet = ss.getSheetByName('Query result') || ss.getSheetByName('Export');
+  var sheet = ss.getSheetByName('Export') || ss.getSheetByName('Query result');
   if (!sheet && typeof getMasterDataSheet_ === 'function') {
     var fallback = getMasterDataSheet_();
     if (fallback) {
@@ -1176,7 +1176,7 @@ function releasedProductsResolveMasterSheetForImport_(createMissing) {
     }
   }
   if (!sheet && createMissing) {
-    sheet = ss.insertSheet('Query result');
+    sheet = ss.insertSheet('Export');
   }
   if (!sheet) return null;
 

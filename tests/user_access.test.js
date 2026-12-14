@@ -1467,7 +1467,7 @@ test('dashboard gross margin does not estimate missing cost data', () => {
     const result = context.getDashboardKpis(token, 'RGSTBP');
     assert.equal(result.kpis.grossMargin.status, 'unavailable');
     assert.equal(result.kpis.grossMargin.value, null);
-    assert.match(result.kpis.grossMargin.reason, /Query result/);
+    assert.match(result.kpis.grossMargin.reason, /Export/);
 });
 
 test('warehouse timeline, schedule, export data, and status updates require token and branch scope', () => {

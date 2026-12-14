@@ -1014,6 +1014,99 @@ test('Client module scripts and Festive contract services validate expected beha
         assert.equal(context.getFestiveDocumentFile(hcmToken, payment.fileId).success, false);
         assert.equal(context.exportFestivePaymentRequest(hcmToken, saved.contract.contractId, 'PDF', 1, '').success, false);
 
+        // Payment request with custom goodsDesc & paymentDate options
+        const customPayment = context.exportFestivePaymentRequest(token, saved.contract.contractId, 'DOCX', 2500000, 'Thanh toán đợt 2', undefined, {
+            goodsDesc: 'mặt hàng rượu vang cao cấp',
+            paymentDate: '2026-12-10'
+        });
+        assert.equal(customPayment.success, true, customPayment.message);
+        const customPayDoc = generatedDocs.at(-1);
+        assert.ok(customPayDoc.paragraphs.some(p => p.includes('mặt hàng rượu vang cao cấp')));
+        assert.ok(customPayDoc.tables.flat(2).includes('Hai triệu năm trăm nghìn đồng'));
+
+        // Liquidation export (PDF + DOCX) + authorization
+        assert.equal(context.exportFestiveLiquidation(hcmToken, saved.contract.contractId, 'PDF', {}).success, false);
+        const liquidationPdf = context.exportFestiveLiquidation(token, saved.contract.contractId, 'PDF', {
+            date: '2026-12-11',
+            deliveredAmount: 120000000,
+            liquidationAmount: 120000000,
+            paidAmount: 60000000
+        });
+        assert.equal(liquidationPdf.success, true, liquidationPdf.message);
+        const liqDoc = generatedDocs.at(-1);
+        assert.ok(liqDoc.paragraphs.includes('BIÊN BẢN NGHIỆM THU VÀ THANH LÝ'));
+        assert.ok(liqDoc.paragraphs.includes('MINUTES OF ACCEPTANCE AND SALE CONTRACT LIQUIDATION'));
+        assert.ok(liqDoc.tables.flat(2).includes('60,000,000 VND'));
+        const liqHistory = context.getFestiveContracts(token, 'HAN_FESTIVE').documents;
+        assert.ok(liqHistory.some(doc => doc.fileId === liquidationPdf.fileId && doc.kind === 'LIQUIDATION'));
+
+        // Edit / Update existing contract (both via saveFestiveContract with contractId and updateFestiveContract)
+        const updated = context.saveFestiveContract(token, {
+            contractId: saved.contract.contractId,
+            contractNumber: 'HD-HN-100',
+            contractDate: '2026-11-10',
+            festiveWarehouse: 'HAN_FESTIVE',
+            sourceOrderNumber: 'SO-HAMPER-100',
+            contractStatus: 'DELIVERING',
+            advancePercent: 60,
+            penaltyPercent: 10,
+            partyA: parties.partyA,
+            partyB: Object.assign({}, parties.partyB, { name: 'Buyer B Updated' }),
+            terms: [{ titleVi: 'ĐIỀU 3: GIAO HÀNG', titleEn: 'ARTICLE 3: DELIVERY', textVi: 'Giao trong 3 ngày', textEn: 'Deliver in 3 days' }]
+        });
+        assert.equal(updated.success, true, updated.message);
+        assert.equal(updated.contract.contractId, saved.contract.contractId);
+        assert.equal(updated.contract.status, 'DELIVERING');
+        assert.equal(updated.contract.partyB.name, 'Buyer B Updated');
+        assert.equal(updated.contract.advancePercent, 60);
+        assert.equal(updated.contract.wordFileId, '');
+        assert.equal(updated.contract.pdfFileId, '');
+
+        const updatedViaWrapper = context.updateFestiveContract(token, saved.contract.contractId, {
+            contractNumber: 'HD-HN-100',
+            contractDate: '2026-11-11',
+            festiveWarehouse: 'HAN_FESTIVE',
+            sourceOrderNumber: 'SO-HAMPER-100',
+            contractStatus: 'COMPLETED',
+            advancePercent: 100,
+            penaltyPercent: 8,
+            partyA: parties.partyA,
+            partyB: parties.partyB,
+            terms: [{ titleVi: 'ĐIỀU 3: GIAO HÀNG', titleEn: 'ARTICLE 3: DELIVERY', textVi: 'Hoàn tất giao hàng', textEn: 'Delivery completed' }]
+        });
+        assert.equal(updatedViaWrapper.success, true, updatedViaWrapper.message);
+        assert.equal(updatedViaWrapper.contract.status, 'COMPLETED');
+
+        // Cross-warehouse edit & delete forbidden
+        assert.equal(context.updateFestiveContract(hcmToken, saved.contract.contractId, {
+            contractNumber: 'HD-HN-100',
+            festiveWarehouse: 'HAN_FESTIVE',
+            contractAmount: 100,
+            partyA: parties.partyA,
+            partyB: parties.partyB,
+            terms: [{ textVi: 'x', textEn: 'y' }]
+        }).success, false);
+        assert.equal(context.deleteFestiveContract(hcmToken, saved.contract.contractId).success, false);
+
+        // Date & legacy 'SAVED' status normalization in festiveContractRead_
+        const rawRow = spreadsheet.getSheetByName('FESTIVE_CONTRACTS').getRange(2, 1, 1, 32).getValues()[0];
+        rawRow[2] = new Date('2026-12-01T00:00:00Z');
+        rawRow[26] = 'SAVED';
+        const parsedLegacy = context.festiveContractRead_(rawRow);
+        assert.match(parsedLegacy.contractDate, /^\d{4}-\d{2}-\d{2}$/);
+        assert.notEqual(parsedLegacy.status, 'SAVED');
+
+        // Delete contract cascades appendices & documents
+        const deletedRes = context.deleteFestiveContract(token, saved.contract.contractId);
+        assert.equal(deletedRes.success, true, deletedRes.message);
+        assert.equal(deletedRes.contractId, saved.contract.contractId);
+        assert.equal(deletedRes.deletedAppendices, 1);
+        assert.equal(context.getFestiveContract(token, saved.contract.contractId).success, false);
+        assert.equal(context.deleteFestiveContract(token, saved.contract.contractId).success, false);
+        const afterDeleteList = context.getFestiveContracts(token, 'HAN_FESTIVE');
+        assert.ok(!afterDeleteList.contracts.some(c => c.contractId === saved.contract.contractId));
+        assert.ok(!afterDeleteList.documents.some(d => d.contractId === saved.contract.contractId));
+
     });
 
     await t.test('Legacy Hamper order can be completed with totals before contract creation', () => {

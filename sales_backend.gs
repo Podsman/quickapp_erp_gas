@@ -648,7 +648,7 @@ function salesUpdateOrderStatus(orderIdOrPayload, status, token) {
         throw new Error('SALES_POSTING_INCOMPLETE: Thiếu mapping tài khoản ' + missingAccounts.join(', ') + '.');
       }
 
-      var productSheet = spreadsheet.getSheetByName('Query result');
+      var productSheet = (spreadsheet.getSheetByName('Export') || spreadsheet.getSheetByName('Query result'));
       var costMap = {};
       if (productSheet && productSheet.getLastRow() > 1) {
         var productData = productSheet.getDataRange().getValues();

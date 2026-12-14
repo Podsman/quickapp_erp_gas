@@ -72,8 +72,8 @@ function purchaseResult_(success, code, message, data) {
 function purchaseGetVendorMasterData() {
   try {
     var spreadsheet = typeof getMasterSpreadsheet === 'function' ? getMasterSpreadsheet() : null;
-    var sheet = spreadsheet && spreadsheet.getSheetByName('Query result');
-    if (!sheet) throw new Error('Không tìm thấy sheet Query result trong Master Data.');
+    var sheet = spreadsheet && (spreadsheet.getSheetByName('Export') || spreadsheet.getSheetByName('Query result'));
+    if (!sheet) throw new Error('Không tìm thấy sheet Export trong Master Data.');
 
     var lastColumn = sheet.getLastColumn();
     if (lastColumn < 1) throw new Error('Sheet Query result không có hàng tiêu đề.');

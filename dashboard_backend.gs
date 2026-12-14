@@ -12,6 +12,7 @@ function dashboardKpiResult_(status, value, reason, period, sources, calculatedA
 function dashboardReadSource_(spreadsheet, sourceCache, name, requiredHeaders) {
   if (!Object.prototype.hasOwnProperty.call(sourceCache, name)) {
     var sheet = spreadsheet.getSheetByName(name);
+    if (!sheet && name === 'Export') sheet = spreadsheet.getSheetByName('Query result');
     if (!sheet || sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
       sourceCache[name] = { ok: false, reason: 'Không tìm thấy bảng đã cấu hình ' + name + '.' };
     } else {
@@ -302,13 +303,13 @@ function getDashboardKpis(token, storeCode) {
         .sort(function(a, b) { return b.quantity - a.quantity; }).slice(0, 5);
     }, function(value) { return value.length === 0; });
 
-    metric('grossMargin', ['InvoiceLog', 'SalesOrders', 'SalesOrderLines', 'Query result'], function() {
+    metric('grossMargin', ['InvoiceLog', 'SalesOrders', 'SalesOrderLines', 'Export'], function() {
       var lines = getTodaySalesLines();
       if (!lines.length) return { revenue: 0, cost: 0, grossMargin: 0, costCoverage: 0 };
-      var products = dashboardReadSource_(spreadsheet, sourceCache, 'Query result', []);
+      var products = dashboardReadSource_(spreadsheet, sourceCache, 'Export', []);
       var codeIndex = dashboardColumnIndex_(products, ['i', 'Mã sản phẩm']);
       var costIndex = dashboardColumnIndex_(products, ['wHN', 'Giá vốn']);
-      if (codeIndex < 0 || costIndex < 0) throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: Query result thiếu mã hàng hoặc giá vốn.');
+      if (codeIndex < 0 || costIndex < 0) throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: Export thiếu mã hàng hoặc giá vốn.');
       var costs = {};
       products.rows.forEach(function(row) {
         var code = String(row[codeIndex] || '').trim();
@@ -417,11 +418,11 @@ function getDashboardKpis(token, storeCode) {
       return { itemCount: items.length, totalOnHand: items.reduce(function(sum, item) { return sum + item.quantity; }, 0) };
     }, function(value) { return value.itemCount === 0; });
 
-    metric('slowInventory', ['WarehouseLog', 'Query result'], function() {
-      var source = dashboardReadSource_(spreadsheet, sourceCache, 'Query result', []);
+    metric('slowInventory', ['WarehouseLog', 'Export'], function() {
+      var source = dashboardReadSource_(spreadsheet, sourceCache, 'Export', []);
       var codeIndex = dashboardColumnIndex_(source, ['i', 'Mã sản phẩm']);
       var costIndex = dashboardColumnIndex_(source, ['wHN', 'Giá vốn']);
-      if (codeIndex < 0 || costIndex < 0) throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: Query result thiếu mã hàng hoặc giá vốn.');
+      if (codeIndex < 0 || costIndex < 0) throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: Export thiếu mã hàng hoặc giá vốn.');
       var costs = {};
       source.rows.forEach(function(row) {
         var code = String(row[codeIndex] || '').trim();
@@ -440,7 +441,7 @@ function getDashboardKpis(token, storeCode) {
       };
     }, function(value) { return value.itemCount === 0; });
 
-    metric('dailyPnl', ['InvoiceLog', 'SalesOrders', 'SalesOrderLines', 'Query result', 'AccountingPayments'], function() {
+    metric('dailyPnl', ['InvoiceLog', 'SalesOrders', 'SalesOrderLines', 'Export', 'AccountingPayments'], function() {
       dashboardReadSource_(spreadsheet, sourceCache, 'AccountingPayments', ['Date', 'Amount', 'Status']);
       throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: AccountingPayments không có mã chi nhánh; chưa thể xác nhận chi phí theo cửa hàng.');
     });

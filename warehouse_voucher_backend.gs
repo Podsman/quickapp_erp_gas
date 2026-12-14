@@ -746,8 +746,8 @@ function warehouseValidateLinesVendorMatch_(type, partnerCode, partnerName, line
     if (typeof getMasterSpreadsheet === 'function') {
       var masterSs = getMasterSpreadsheet();
       if (masterSs) {
-        var sheetName = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Query result';
-        sheet = masterSs.getSheetByName(sheetName) || masterSs.getSheetByName('Query result') || masterSs.getSheetByName('query result');
+        var sheetName = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Export';
+        sheet = masterSs.getSheetByName(sheetName) || masterSs.getSheetByName('Export') || masterSs.getSheetByName('Query result');
       }
     }
     if (!sheet && typeof getMasterDataSheet_ === 'function') {

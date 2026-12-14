@@ -4772,6 +4772,12 @@ function taxComputeOutputVat(token, period, year) {
  * 7. TRA CỨU DOANH NGHIỆP QUA MST THẬT TRONG CSDL (PARTNERS & VAT INVOICES)
  * Tuyệt đối không dùng dữ liệu mock / hardcoded
  */
+function taxCleanEnglishName_(val) {
+  var s = String(val || '').trim();
+  if (!s || /^[-–—]+$/.test(s) || /^(?:N\/A|NA|NONE|NULL|UNDEFINED)$/i.test(s)) return '';
+  return s;
+}
+
 function taxLookupCompanyByMst(token, taxCode) {
   purchaseRequireActor_(token);
   if (!taxCode) throw new Error('Vui lòng cung cấp mã số thuế cần tra cứu.');
@@ -4808,15 +4814,22 @@ function taxLookupCompanyByMst(token, taxCode) {
 
     let mailCol = headers.indexOf('email');
 
+    let nameEnCol = headers.indexOf('englishname');
+    if (nameEnCol === -1) nameEnCol = headers.indexOf('nameen');
+    if (nameEnCol === -1) nameEnCol = headers.indexOf('internationalname');
+
     for (let i = 1; i < pData.length; i++) {
       const rowTax = String(pData[i][taxCol] || '').trim().replace(/\D/g, '');
       if (rowTax && (rowTax === mstClean || rowTax.startsWith(mstClean))) {
+        const pNameEn = nameEnCol !== -1 ? taxCleanEnglishName_(pData[i][nameEnCol]) : '';
         return {
           success: true,
           found: true,
           source: 'Partners',
           taxCode: String(pData[i][taxCol]).trim(),
           name: String(pData[i][nameCol]).trim(),
+          nameEn: pNameEn,
+          internationalName: pNameEn,
           address: addrCol !== -1 ? String(pData[i][addrCol] || '').trim() : '',
           phone: phoneCol !== -1 ? String(pData[i][phoneCol] || '').trim() : '',
           email: mailCol !== -1 ? String(pData[i][mailCol] || '').trim() : ''
@@ -4873,16 +4886,28 @@ function taxLookupCompanyByMst(token, taxCode) {
     let fPhoneCol = fHeaders.indexOf('phone');
     let fEmailCol = fHeaders.indexOf('email');
     let fAddrCol = fHeaders.indexOf('address');
+    let fDetailsCol = fHeaders.indexOf('partydetailsjson');
 
     for (let k = fData.length - 1; k >= 1; k--) {
       const rowTax = String(fData[k][fTaxCol] || '').trim().replace(/\D/g, '');
       if (rowTax && (rowTax === mstClean || rowTax.startsWith(mstClean))) {
+        var fNameEn = '';
+        if (fDetailsCol !== -1 && fData[k][fDetailsCol]) {
+          try {
+            var parsedDetails = JSON.parse(String(fData[k][fDetailsCol] || '{}'));
+            if (parsedDetails && parsedDetails.partyB && parsedDetails.partyB.nameEn) {
+              fNameEn = taxCleanEnglishName_(parsedDetails.partyB.nameEn);
+            }
+          } catch (eDet) {}
+        }
         return {
           success: true,
           found: true,
           source: 'Hợp đồng Hamper đã lưu',
           taxCode: String(fData[k][fTaxCol]).trim(),
           name: String((fPartyBNameCol !== -1 && fData[k][fPartyBNameCol]) || fData[k][fCustCol] || '').trim(),
+          nameEn: fNameEn,
+          internationalName: fNameEn,
           address: String((fPartyBAddrCol !== -1 && fData[k][fPartyBAddrCol]) || (fAddrCol !== -1 && fData[k][fAddrCol]) || '').trim(),
           representative: fPartyBRepCol !== -1 ? String(fData[k][fPartyBRepCol] || '').trim() : '',
           phone: fPhoneCol !== -1 ? String(fData[k][fPhoneCol] || '').trim() : '',
@@ -4905,6 +4930,10 @@ function taxLookupCompanyByMst(token, taxCode) {
       if (parentResult && parentResult.found) {
         parentResult.taxCode = mstClean;
         parentResult.name = parentResult.name + ' - Chi nhánh/Đơn vị phụ thuộc (' + mstClean.substring(10) + ')';
+        if (parentResult.nameEn) {
+          parentResult.nameEn = parentResult.nameEn + ' - Branch (' + mstClean.substring(10) + ')';
+          parentResult.internationalName = parentResult.nameEn;
+        }
         parentResult.source = (parentResult.source || 'Cổng Thuế Nhà nước') + ' (Công ty mẹ: ' + parentMst + ')';
         return parentResult;
       }
@@ -4931,7 +4960,7 @@ function taxFetchExternalMst_(cleanMst) {
   try {
     if (typeof CacheService !== 'undefined' && CacheService.getScriptCache) {
       cache = CacheService.getScriptCache();
-      var cached = cache.get('MST_' + cleanMst);
+      var cached = cache.get('MST_V2_' + cleanMst);
       if (cached) {
         return JSON.parse(cached);
       }
@@ -4952,19 +4981,22 @@ function taxFetchExternalMst_(cleanMst) {
     if (response.getResponseCode() === 200) {
       var json = JSON.parse(response.getContentText());
       if (json && json.code === '00' && json.data && json.data.name) {
+        var nameEn = taxCleanEnglishName_(json.data.internationalName || json.data.englishName || json.data.nameEn || '');
         var res = {
           success: true,
           found: true,
           source: 'Cổng Tổng cục Thuế (VietQR)',
           taxCode: cleanMst,
           name: String(json.data.name || '').trim(),
+          nameEn: nameEn,
+          internationalName: nameEn,
           address: String(json.data.address || '').trim(),
           representative: String(json.data.representative || '').trim(),
           status: String(json.data.status || 'Đang hoạt động')
         };
         if (cache) {
           try {
-            cache.put('MST_' + cleanMst, JSON.stringify(res), 21600);
+            cache.put('MST_V2_' + cleanMst, JSON.stringify(res), 21600);
           } catch (ce) {}
         }
         return res;
@@ -4988,12 +5020,18 @@ function taxFetchExternalMst_(cleanMst) {
     if (escoResp.getResponseCode() === 200) {
       var escoJson = JSON.parse(escoResp.getContentText());
       if (escoJson && (escoJson.error === 0 || escoJson.error === '0') && escoJson.data && escoJson.data.ten) {
+        var escoNameEn = taxCleanEnglishName_(
+          escoJson.data.ten_qt || escoJson.data.ten_quoc_te || escoJson.data.ten_en ||
+          escoJson.data.internationalName || escoJson.data.englishName || ''
+        );
         var resEsco = {
           success: true,
           found: true,
           source: 'Cổng Doanh Nghiệp (EscoData)',
           taxCode: cleanMst,
           name: String(escoJson.data.ten || '').trim(),
+          nameEn: escoNameEn,
+          internationalName: escoNameEn,
           address: String(escoJson.data.dc || '').trim(),
           representative: String(escoJson.data.daidien || '').trim(),
           phone: String(escoJson.data.dt || '').trim(),
@@ -5001,7 +5039,7 @@ function taxFetchExternalMst_(cleanMst) {
         };
         if (cache) {
           try {
-            cache.put('MST_' + cleanMst, JSON.stringify(resEsco), 21600);
+            cache.put('MST_V2_' + cleanMst, JSON.stringify(resEsco), 21600);
           } catch (ce) {}
         }
         return resEsco;

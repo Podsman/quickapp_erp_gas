@@ -34,6 +34,41 @@ function translatePrintDocument(printDocument) {
         });
 }
 
+function quotationAmounts(session, digits = 0) {
+    const scale = 10 ** digits;
+    const round = amount => Math.round(amount * scale) / scale;
+    let gross = 0;
+    let net = 0;
+    const lines = session.items.map(item => {
+        const units = item.quantity * (1 - (item.lineDiscount || 0) / 100);
+        const price = Number(item.priceWithVat) || 0;
+        const rate = item.vatRate ?? ((parseFloat(item.vat) || 0) / 100);
+        const base = Number(item.priceNoVat) || price / (1 + rate);
+        net += base * units;
+        gross += price * units;
+        return price * units;
+    });
+    const fixed = session.voucher?.type === 'FIXED';
+    const value = Math.max(0, Number(session.voucher?.value ?? session.discount) || 0);
+    const discount = Math.min(gross, fixed ? value : gross * value / 100);
+    const remaining = gross > 0 ? (gross - discount) / gross : 0;
+    const total = round(gross - discount);
+    const beforeTax = round(net * remaining);
+    const rows = [];
+    let discountText = '';
+    if (discount > 0) {
+        const percent = fixed ? discount / gross * 100 : Math.min(100, value);
+        discountText = percent.toLocaleString('vi-VN', { maximumFractionDigits: fixed ? 2 : 6 }) + '%';
+        const label = fixed ? `Voucher giảm tiền (tương đương ${discountText})` : `Chiết khấu (${discountText})`;
+        rows.push({ label: 'Tạm tính gồm thuế trước chiết khấu', amount: round(gross) });
+        rows.push({ label, amount: round(total - round(gross)) });
+    }
+    rows.push({ label: 'Tổng tiền chưa thuế', amount: beforeTax });
+    rows.push({ label: 'Tổng tiền thuế', amount: round(total - beforeTax) });
+    rows.push({ label: 'Tổng tiền bao gồm thuế', amount: total, grand: true });
+    return { lines, rows, total, discountText };
+}
+
 // --- PHẦN 1: XUẤT EXCEL GỘP (STACKED LAYOUT) ---
 function buildQuotationHeader(customerName, phone, email, accountAddress, config, branchInfo, date = new Date()) {
     const text = value => String(value == null ? '' : value).trim();
@@ -158,6 +193,8 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const lastColChar = hasLineDisc ? 'L' : 'K';
                     const totalLabelCol = hasLineDisc ? 'K' : 'J';
                     const totalValCol = hasLineDisc ? 'L' : 'K';
+                    const digits = window.ERPCurrency?.getDecimalDigits?.() ?? 0;
+                    const moneyFormat = digits ? '#,##0.' + '0'.repeat(digits) : '#,##0';
 
                     // ==========================================
                     // A. HEADER CHUNG (CÔNG TY & KHÁCH HÀNG)
@@ -279,10 +316,9 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         });
 
                         // 3. DATA ROWS
-                        let subTotal = 0;
+                        const amounts = quotationAmounts(sess, digits);
                         sess.items.forEach((item, i) => {
-                            const lineVal = (item.priceWithVat * item.quantity) * ((100 - (item.lineDiscount || 0)) / 100);
-                            subTotal += lineVal;
+                            const lineVal = amounts.lines[i];
 
                             const rowValues = [
                                 i + 1,
@@ -310,7 +346,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                                 if (colNumber >= 9) { // Các cột tiền
                                     cell.alignment = rightAlign;
                                     if (colNumber !== (hasLineDisc ? 11 : 999)) { // Trừ cột Disc
-                                        cell.numFmt = '#,##0';
+                                        cell.numFmt = moneyFormat;
                                     }
                                 } else if (colNumber <= 3 || colNumber === 6 || colNumber === 7 || colNumber === 8) {
                                     cell.alignment = centerAlign;
@@ -320,50 +356,21 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                             });
                         });
 
-                        // 4. FOOTER (SUBTOTAL / DISC / GRAND)
-                        const discountAmt = subTotal * ((sess.discount || 0) / 100);
-                        const grandTotal = subTotal - discountAmt;
-                        allGrandTotal += grandTotal;
-
-                        // Sub Total
-                        const subRow = sheet.addRow([]);
-                        const rSubIdx = subRow.number;
-                        sheet.getCell(`${totalLabelCol}${rSubIdx}`).value = "Sub Total:";
-                        sheet.getCell(`${totalLabelCol}${rSubIdx}`).font = boldFont;
-                        sheet.getCell(`${totalLabelCol}${rSubIdx}`).alignment = rightAlign;
-                        sheet.getCell(`${totalValCol}${rSubIdx}`).value = subTotal;
-                        sheet.getCell(`${totalValCol}${rSubIdx}`).numFmt = '#,##0';
-                        sheet.getCell(`${totalValCol}${rSubIdx}`).font = boldFont;
-                        sheet.getCell(`${totalValCol}${rSubIdx}`).alignment = rightAlign;
-
-                        // Discount (Nếu có)
-                        if (sess.discount > 0) {
-                            const discRow = sheet.addRow([]);
-                            const rDiscIdx = discRow.number;
-                            sheet.getCell(`${totalLabelCol}${rDiscIdx}`).value = `Discount (${sess.discount}%):`;
-                            sheet.getCell(`${totalLabelCol}${rDiscIdx}`).font = { color: { argb: 'FFFF0000' }, bold: true };
-                            sheet.getCell(`${totalLabelCol}${rDiscIdx}`).alignment = rightAlign;
-                            sheet.getCell(`${totalValCol}${rDiscIdx}`).value = -discountAmt;
-                            sheet.getCell(`${totalValCol}${rDiscIdx}`).numFmt = '#,##0';
-                            sheet.getCell(`${totalValCol}${rDiscIdx}`).font = { color: { argb: 'FFFF0000' }, bold: true };
-                            sheet.getCell(`${totalValCol}${rDiscIdx}`).alignment = rightAlign;
+                        allGrandTotal += amounts.total;
+                        for (const { label, amount, grand } of amounts.rows) {
+                            const row = sheet.addRow([]);
+                            sheet.mergeCells(`F${row.number}:${totalLabelCol}${row.number}`);
+                            const caption = row.getCell(6);
+                            const value = sheet.getCell(`${totalValCol}${row.number}`);
+                            caption.value = label;
+                            value.value = amount;
+                            value.numFmt = moneyFormat;
+                            for (const cell of [caption, value]) {
+                                cell.font = grand ? whiteFont : boldFont;
+                                cell.alignment = rightAlign;
+                                if (grand) cell.fill = headerFill;
+                            }
                         }
-
-                        // Grand Total Section
-                        const grandRow = sheet.addRow([]);
-                        const rGrandIdx = grandRow.number;
-                        const cellLabelGrand = sheet.getCell(`${totalLabelCol}${rGrandIdx}`);
-                        cellLabelGrand.value = "TOTAL:"; // Sửa thành Total cho từng phần
-                        cellLabelGrand.fill = headerFill;
-                        cellLabelGrand.font = whiteFont;
-                        cellLabelGrand.alignment = rightAlign;
-
-                        const cellValGrand = sheet.getCell(`${totalValCol}${rGrandIdx}`);
-                        cellValGrand.value = grandTotal;
-                        cellValGrand.numFmt = '#,##0';
-                        cellValGrand.fill = headerFill;
-                        cellValGrand.font = whiteFont;
-                        cellValGrand.alignment = rightAlign;
 
                         // Footer Note
                         const noteRow = sheet.addRow([quotationHeader.footerText ? `* ${quotationHeader.footerText}` : '']);
@@ -422,7 +429,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                         const finalVal = sheet.getCell(`${totalValCol}${rFinalIdx}`);
                         finalVal.value = allGrandTotal;
-                        finalVal.numFmt = '#,##0';
+                        finalVal.numFmt = moneyFormat;
                         finalVal.font = { size: 16, bold: true, color: { argb: 'FFB45309' } }; // Cam đậm
                         finalVal.alignment = rightAlign;
                         finalVal.border = { bottom: { style: 'double' } };
@@ -633,6 +640,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     let allGrandTotal = 0;
                     let hasData = false;
                     let quotationImageBlocks = [];
+                    let summaryRows = '';
 
                     // 5. VÒNG LẶP SESSIONS
                     sessions.forEach((sess, idx) => {
@@ -652,11 +660,9 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                         // Tính toán
                         const hasLineDisc = sess.items.some(i => (i.lineDiscount || 0) > 0);
-                        let subTotal = 0;
-
+                        const amounts = quotationAmounts(sess, window.ERPCurrency?.getDecimalDigits?.() ?? 0);
                         const rowsHtml = sess.items.map((r, i) => {
-                            const lineVal = (r.priceWithVat * r.quantity) * ((100 - (r.lineDiscount || 0)) / 100);
-                            subTotal += lineVal;
+                            const lineVal = amounts.lines[i];
                             return `<tr>
                 <td class="text-center">${i + 1}</td>
                 <td class="bold">${r.itemNumber}</td>
@@ -673,9 +679,8 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
             </tr>`;
                         }).join('');
 
-                        const discountAmt = subTotal * ((sess.discount || 0) / 100);
-                        const grandTotal = subTotal - discountAmt;
-                        allGrandTotal += grandTotal;
+                        allGrandTotal += amounts.total;
+                        summaryRows += `<tr><td class="text-center">${idx + 1}</td><td>${escapeHtml(sess.name)}</td><td class="text-center">${sess.items[0].quantity || 0}</td><td class="text-center">${amounts.discountText}</td><td class="text-right bold">${formatPrintMoney_(amounts.total)}</td></tr>`;
 
                         // HTML TRANG
                         htmlContent += `
@@ -710,9 +715,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
             <div class="footer-wrapper">
                 <table class="total-table">
-                    <tr><td class="text-right bold" style="background:#f3f4f6;">Sub Total:</td><td class="text-right bold">${formatPrintMoney_(subTotal)}</td></tr>
-                    ${sess.discount > 0 ? `<tr><td class="text-right bold" style="color:red">Disc (${sess.discount}%):</td><td class="text-right bold" style="color:red">-${formatPrintMoney_(discountAmt)}</td></tr>` : ''}
-                    <tr class="grand-row"><td class="text-right">GRAND TOTAL:</td><td class="text-right">${formatPrintMoney_(grandTotal)}</td></tr>
+                    ${amounts.rows.map(row => `<tr class="${row.grand ? 'grand-row' : ''}"><td class="text-right bold">${row.label}</td><td class="text-right bold">${formatPrintMoney_(row.amount)}</td></tr>`).join('')}
                 </table>
             </div>
             <div class="footer-note">
@@ -726,17 +729,6 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                     // 6. TRANG TỔNG HỢP THANH TOÁN
                     if (sessions.length > 1) {
-                        let summaryRows = '';
-                        sessions.forEach((sess, idx) => {
-                            if (!sess.items || sess.items.length === 0) return;
-                            let sTotal = 0;
-                            sess.items.forEach(r => sTotal += (r.priceWithVat * r.quantity) * ((100 - (r.lineDiscount || 0)) / 100));
-                            const sGrand = sTotal * (1 - (sess.discount || 0) / 100);
-                            // Lấy số lượng của sản phẩm đầu tiên trong session làm số lượng hiển thị cho cả gói
-                            const sessionQty = sess.items[0].quantity || 0;
-                            summaryRows += `<tr><td class="text-center">${idx + 1}</td><td>${sess.name}</td><td class="text-center">${sessionQty}</td><td class="text-center">${sess.discount}%</td><td class="text-right bold">${formatPrintMoney_(sGrand)}</td></tr>`;
-
-                        });
 
                         htmlContent += `
         <div class="print-page" style="display:flex; flex-direction:column; justify-content:center;">

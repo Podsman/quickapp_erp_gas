@@ -1,7 +1,7 @@
 /* ==========================================================================
    CONFIG & CONSTANTS
    ========================================================================== */
-const SHEET_NAME = 'Query result';      // Sheet dữ liệu hàng hóa
+const SHEET_NAME = 'Export';            // Sheet dữ liệu hàng hóa (tên cũ: 'Query result' - chỉ dùng làm fallback)
 const USERS_SHEET_NAME = 'Users';        // Sheet user
 const CONFIG_SHEET = 'StoreConfigs';     // Sheet cấu hình cửa hàng
 const SYSTEM_CONFIG_SHEET = 'Config_System'; // Bảng cấu hình hệ thống tập trung (Annam Gourmet Distribution System Core Settings)
@@ -435,7 +435,7 @@ function getMasterDataSheet_() {
       }
     }
     if (bestSheet && maxRows > 1) return bestSheet;
-    const queryResultSheet = ss.getSheetByName('Query result') || ss.getSheetByName('Export');
+    const queryResultSheet = ss.getSheetByName('Export') || ss.getSheetByName('Query result');
     if (queryResultSheet) return queryResultSheet;
     return bestSheet || (allSheets.length > 0 ? allSheets[0] : null);
   } catch(e) {
@@ -11266,12 +11266,39 @@ function festiveDocumentRows_() {
   return sheet ? sheet.getDataRange().getValues().slice(1) : [];
 }
 
+function festiveBuildFileResponse_(file, fallbackName) {
+  var fileId = String(file.getId());
+  var url = String(file.getUrl() || '');
+  var fileName = typeof file.getName === 'function' ? String(file.getName() || fallbackName || '') : String(fallbackName || '');
+  var downloadUrl = /drive\.google\.com/i.test(url)
+    ? ('https://drive.google.com/uc?export=download&id=' + encodeURIComponent(fileId))
+    : url;
+  var res = {
+    success: true,
+    fileId: fileId,
+    url: url,
+    fileName: fileName,
+    downloadUrl: downloadUrl
+  };
+  try {
+    if (typeof file.getBlob === 'function') {
+      var blob = file.getBlob();
+      var bytes = blob && typeof blob.getBytes === 'function' ? blob.getBytes() : null;
+      if (bytes && bytes.length <= 4 * 1024 * 1024) {
+        res.mimeType = String(blob.getContentType() || '');
+        res.contentBase64 = Utilities.base64Encode(bytes);
+      }
+    }
+  } catch (eBlob) {}
+  return res;
+}
+
 function festiveRecordExport_(file, format, kind, record, actor, number, amount, note) {
   var sheet = festiveContractEnsureSheet_(FESTIVE_DOCUMENTS_SHEET_, FESTIVE_DOCUMENT_HEADERS_);
   sheet.appendRow([file.getId(), format, kind, record.contractId || '', record.contractNumber || '',
     record.festiveWarehouse, number || record.contractNumber || '', amount, note || '',
     formatIsoUtc_(new Date()), String(actor.username || ''), kind === 'DRAFT' ? JSON.stringify(record) : '']);
-  return { success: true, fileId: file.getId(), url: file.getUrl() };
+  return festiveBuildFileResponse_(file, number || record.contractNumber || '');
 }
 
 function getFestiveDocumentFile(token, fileId) {
@@ -11283,7 +11310,7 @@ function getFestiveDocumentFile(token, fileId) {
     if (warehouse.code !== row[5]) throw new Error('FORBIDDEN: Không có quyền truy cập kho.');
     var file = DriveApp.getFileById(row[0]);
     if (file.isTrashed()) throw new Error('Tệp đã được đưa vào thùng rác.');
-    return { success: true, fileId: file.getId(), url: file.getUrl() };
+    return festiveBuildFileResponse_(file, row[6] || row[4] || '');
   } catch (error) { return { success: false, message: String(error.message || error) }; }
 }
 
@@ -11427,6 +11454,45 @@ function festiveContractNormalizeTerms_(terms) {
   });
 }
 
+function festiveFormatIsoDate_(value) {
+  if (value === null || value === undefined || value === '') return '';
+  function formatLocalDateObj(d) {
+    if (typeof Utilities !== 'undefined' && typeof Utilities.formatDate === 'function') {
+      var formatted = String(Utilities.formatDate(d, getSystemTimeZone_(), 'yyyy-MM-dd') || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) return formatted;
+    }
+    var yyyy = d.getFullYear();
+    var mm = String(d.getMonth() + 1);
+    if (mm.length < 2) mm = '0' + mm;
+    var dd = String(d.getDate());
+    if (dd.length < 2) dd = '0' + dd;
+    return yyyy + '-' + mm + '-' + dd;
+  }
+  if (value instanceof Date || Object.prototype.toString.call(value) === '[object Date]') {
+    return !isNaN(value.getTime()) ? formatLocalDateObj(value) : '';
+  }
+  var str = String(value).trim();
+  if (!str) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  var parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return formatLocalDateObj(parsed);
+  }
+  return str;
+}
+
+function festiveNormalizeContractStatus_(status, fallback) {
+  var allowed = ['DRAFT', 'PENDING', 'ACTIVE', 'DELIVERING', 'COMPLETED', 'LIQUIDATED'];
+  var fb = String(fallback || 'ACTIVE').trim().toUpperCase();
+  if (allowed.indexOf(fb) === -1) fb = 'ACTIVE';
+  var norm = String(status || '').trim().toUpperCase();
+  if (!norm || norm === 'SAVED') return fb;
+  if (allowed.indexOf(norm) !== -1) return norm;
+  return fb;
+}
+
 function festiveContractRead_(row) {
   var storedTerms;
   var terms;
@@ -11439,10 +11505,12 @@ function festiveContractRead_(row) {
   }
   var partyAExtras = Array.isArray(storedTerms) ? {} : storedTerms.partyA || {};
   var partyBExtras = Array.isArray(storedTerms) ? {} : storedTerms.partyB || {};
+  var normalizedStatus = festiveNormalizeContractStatus_(row[26], storedTerms.contractStatus || 'ACTIVE');
+  var normalizedContractStatus = festiveNormalizeContractStatus_(storedTerms.contractStatus || row[26], 'ACTIVE');
   return {
     contractId: String(row[0] || ''),
     contractNumber: String(row[1] || ''),
-    contractDate: String(row[2] || ''),
+    contractDate: festiveFormatIsoDate_(row[2]),
     festiveWarehouse: String(row[3] || ''),
     sourceOrderNumber: String(row[4] || ''),
     customer: String(row[5] || ''),
@@ -11473,10 +11541,10 @@ function festiveContractRead_(row) {
     balanceAmount: Number(row[23]) || 0,
     penaltyPercent: Number(row[24]) || 0,
     contractTitle: String(storedTerms.contractTitle || ''), validUntil: String(storedTerms.validUntil || ''),
-    paymentNotes: String(storedTerms.paymentNotes || ''), termDays: String(storedTerms.termDays || ''), contractStatus: String(storedTerms.contractStatus || ''),
+    paymentNotes: String(storedTerms.paymentNotes || ''), termDays: String(storedTerms.termDays || ''), contractStatus: normalizedContractStatus,
     templateVersion: String(storedTerms.templateVersion || ''),
     terms: terms,
-    status: String(row[26] || ''),
+    status: normalizedStatus,
     createdBy: String(row[27] || ''),
     createdAt: String(row[28] || ''),
     updatedAt: String(row[29] || ''),
@@ -11503,13 +11571,42 @@ function festiveContractResolveAuthorizedOrder_(actor, orderNumber, warehouseCod
   throw new Error('NOT_FOUND: Không tìm thấy đơn hàng ' + orderNumber + '.');
 }
 
+const FESTIVE_HANOI_SHARED_PARTY_A_ = {
+  taxCode: '0311187079',
+  name: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU',
+  nameEn: 'GOURMET DISTRIBUTION COMPANY LIMITED',
+  representative: 'NGUYỄN SƠN BÌNH',
+  position: 'QUẢN LÝ VẬN HÀNH',
+  authorization: '1811/AGM-UQ ngày 18/11/2026',
+  address: '41 Thảo Điền, Phường An Khánh, Thành phố Hồ Chí Minh, Việt Nam',
+  bankAccountHolder: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU',
+  bankName: 'Ngân hàng TMCP Ngoại Thương Việt Nam',
+  bankAccountNumber: '0071000912731'
+};
+
+function festiveIsHanoiWarehouse_(code, name) {
+  var combined = (String(code || '') + ' ' + String(name || '')).toUpperCase();
+  if (!combined.trim()) return false;
+  if (/SGN|HCM|SAIGON|SÀI GÒN|ESTELLA|THẢO ĐIỀN|THAO DIEN|\bPMH\b/.test(combined)) {
+    return false;
+  }
+  return /(^|[^A-Z0-9])(HN|HAN|HANOI|HÀ NỘI)/.test(combined) ||
+    combined.indexOf('HANOI') >= 0 ||
+    combined.indexOf('HÀ NỘI') >= 0;
+}
+
 function getFestiveContractWarehouses(token) {
   try {
     var actor = purchaseRequireActor_(token);
     var warehouses = warehouseFestiveMappings_().filter(function(item) {
       return purchaseBranchAllowed_(actor, item.branch);
     }).map(function(item) {
-      return { code: item.code, name: item.name, branchCode: item.branch };
+      return {
+        code: item.code,
+        name: item.name,
+        branchCode: item.branch,
+        isHanoi: festiveIsHanoiWarehouse_(item.code, item.name)
+      };
     });
     return { success: true, warehouses: warehouses };
   } catch (error) {
@@ -11537,13 +11634,58 @@ function getFestiveContracts(token, festiveWarehouse) {
       if (allowedCodes.indexOf(String(rows[i][3] || '').trim().toUpperCase()) === -1) continue;
       contracts.push(festiveContractRead_(rows[i]));
     }
-    var documents = festiveDocumentRows_().filter(function(row) {
-      return allowedCodes.indexOf(String(row[5])) >= 0;
-    }).reverse().map(function(row) {
-      return { fileId: String(row[0]), format: row[1], kind: row[2], contractId: row[3], contractNumber: row[4],
-        documentNumber: row[6], amount: row[7], transferNote: row[8], createdAt: row[9], createdBy: row[10] };
+    var appendices = [];
+    var appendicesByContract = {};
+    try {
+      var appSheet = festiveContractEnsureSheet_(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME, FESTIVE_CONTRACT_APPENDIX_HEADERS_);
+      var appRows = appSheet.getDataRange().getValues();
+      for (var ai = 1; ai < appRows.length; ai++) {
+        var appWh = String(appRows[ai][3] || '').trim().toUpperCase();
+        if (allowedCodes.indexOf(appWh) === -1) continue;
+        var parsedApp = festiveContractAppendixRead_(appRows[ai]);
+        appendices.push(parsedApp);
+        if (!appendicesByContract[parsedApp.contractId]) {
+          appendicesByContract[parsedApp.contractId] = [];
+        }
+        appendicesByContract[parsedApp.contractId].push(parsedApp);
+      }
+    } catch (eApps) {
+      Logger.log('getFestiveContracts appendices load note: ' + eApps);
+    }
+    contracts.forEach(function(contract) {
+      var list = appendicesByContract[String(contract.contractId || '').trim()] || [];
+      contract.appendices = list;
+      contract.appendixCount = list.length;
     });
-    return { success: true, contracts: contracts, documents: documents, warehouses: authorized.map(function(item) { return { code: item.code, name: item.name }; }) };
+    var documents = festiveDocumentRows_().filter(function(row) {
+      return allowedCodes.indexOf(String(row[5] || '').trim().toUpperCase()) >= 0;
+    }).reverse().map(function(row) {
+      return {
+        fileId: String(row[0] || ''),
+        format: String(row[1] || ''),
+        kind: String(row[2] || ''),
+        contractId: String(row[3] || ''),
+        contractNumber: String(row[4] || ''),
+        documentNumber: String(row[6] || ''),
+        amount: Number(row[7]) || 0,
+        transferNote: String(row[8] || ''),
+        createdAt: String(row[9] || ''),
+        createdBy: String(row[10] || '')
+      };
+    });
+    return {
+      success: true,
+      contracts: contracts,
+      appendices: appendices,
+      documents: documents,
+      warehouses: authorized.map(function(item) {
+        return {
+          code: item.code,
+          name: item.name,
+          isHanoi: festiveIsHanoiWarehouse_(item.code, item.name)
+        };
+      })
+    };
   } catch (error) {
     Logger.log('getFestiveContracts error: ' + error);
     return { success: false, message: String(error && error.message || error) };
@@ -11634,7 +11776,18 @@ function saveFestiveContract(token, payload) {
       bankName: String(sysCfg.bankName || ''),
       bankAccountNumber: String(sysCfg.bankAccount || '')
     };
-    var partyA = Object.assign({}, defaultPartyA, payload.partyA || {});
+    if (warehouse && festiveIsHanoiWarehouse_(warehouse.code, warehouse.name)) {
+      defaultPartyA = Object.assign({}, defaultPartyA, FESTIVE_HANOI_SHARED_PARTY_A_);
+    }
+    var partyA = Object.assign({}, defaultPartyA);
+    if (payload.partyA && typeof payload.partyA === 'object') {
+      Object.keys(payload.partyA).forEach(function(k) {
+        var v = payload.partyA[k];
+        if (v !== undefined && v !== null && String(v).trim() !== '') {
+          partyA[k] = v;
+        }
+      });
+    }
     var partyB = payload.partyB || {};
     var customer = String(payload.customer || partyB.name || (orderRef && orderRef.row[2]) || '').trim();
     if (!customer) throw new Error('VALIDATION: Vui lòng nhập hoặc chọn tên khách hàng Bên B.');
@@ -11646,10 +11799,30 @@ function saveFestiveContract(token, payload) {
     partyB.taxCode = String(partyB.taxCode || payload.taxCode || '').trim();
     partyB.buyerName = String(partyB.buyerName || '').trim();
 
+    var editContractId = String(payload.contractId || '').trim();
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACTS_SHEET_NAME, FESTIVE_CONTRACT_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    var existingRowIndex = -1;
+    var existingRow = null;
+    if (editContractId) {
+      for (var ei = 1; ei < rows.length; ei++) {
+        if (String(rows[ei][0] || '') === editContractId) {
+          existingRowIndex = ei + 1;
+          existingRow = rows[ei];
+          break;
+        }
+      }
+      if (!existingRow) {
+        throw new Error('NOT_FOUND: Không tìm thấy hợp đồng cần cập nhật.');
+      }
+      warehouseResolveAuthorizedFestiveWarehouse_(actor, existingRow[3]);
+    }
+
     var terms = festiveContractNormalizeTerms_(payload.terms || []);
+    var normalizedStatus = festiveNormalizeContractStatus_(payload.contractStatus || payload.status, 'ACTIVE');
     var partyDetails = {
       contractTitle: String(payload.contractTitle || ''), validUntil: String(payload.validUntil || ''),
-      paymentNotes: String(payload.paymentNotes || ''), termDays: String(payload.termDays || ''), contractStatus: String(payload.contractStatus || ''),
+      paymentNotes: String(payload.paymentNotes || ''), termDays: String(payload.termDays || ''), contractStatus: normalizedStatus,
       templateVersion: String(payload.templateVersion || ''),
       terms: terms,
       partyA: {
@@ -11670,9 +11843,8 @@ function saveFestiveContract(token, payload) {
       }
     };
 
-    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACTS_SHEET_NAME, FESTIVE_CONTRACT_HEADERS_);
-    var rows = sheet.getDataRange().getValues();
     for (var i = 1; i < rows.length; i++) {
+      if (editContractId && String(rows[i][0] || '') === editContractId) continue;
       if (String(rows[i][1] || '').trim().toLowerCase() === contractNumber.toLowerCase() &&
           String(rows[i][3] || '').trim().toUpperCase() === warehouse.code) {
         throw new Error('DUPLICATE: Số hợp đồng đã tồn tại trong kho ' + warehouse.code + '.');
@@ -11681,9 +11853,11 @@ function saveFestiveContract(token, payload) {
     if (pendingOrderAmountUpdate) {
       orderRef.sheet.getRange(orderRef.rowNumber, 16, 1, 2).setValues([pendingOrderAmountUpdate]);
     }
-    var contractId = Utilities.getUuid();
+    var contractId = editContractId || Utilities.getUuid();
     var now = formatIsoUtc_(new Date());
-    var newRow = [
+    var createdBy = existingRow ? String(existingRow[27] || actor.username || '') : String(actor.username || '');
+    var createdAt = existingRow ? String(existingRow[28] || now) : now;
+    var rowValues = [
       contractId, contractNumber, contractDate, warehouse.code, sourceOrderNumber,
       customer, String(payload.phone || (orderRef && orderRef.row[3]) || '').trim(),
       partyB.taxCode,
@@ -11693,17 +11867,26 @@ function saveFestiveContract(token, payload) {
       partyB.name, partyB.representative, partyB.position, partyB.address,
       grossAmount === null ? '' : grossAmount, discountAmount === null ? '' : discountAmount,
       contractAmount, advancePercent, advanceAmount, balanceAmount, penaltyPercent,
-      JSON.stringify(partyDetails), 'SAVED', String(actor.username || ''), now, now, '', ''
+      JSON.stringify(partyDetails), normalizedStatus, createdBy, createdAt, now, '', ''
     ];
-    sheet.appendRow(newRow);
+    if (existingRowIndex > 1) {
+      sheet.getRange(existingRowIndex, 1, 1, rowValues.length).setValues([rowValues]);
+    } else {
+      sheet.appendRow(rowValues);
+    }
     SpreadsheetApp.flush();
-    return { success: true, contract: festiveContractRead_(newRow) };
+    return { success: true, contract: festiveContractRead_(rowValues) };
   } catch (error) {
     Logger.log('saveFestiveContract error: ' + error);
     return { success: false, message: String(error && error.message || error) };
   } finally {
     if (acquired) lock.releaseLock();
   }
+}
+
+function updateFestiveContract(token, contractId, payload) {
+  var merged = Object.assign({}, payload || {}, { contractId: String(contractId || '').trim() });
+  return saveFestiveContract(token, merged);
 }
 
 function getFestiveContract(token, contractId) {
@@ -11723,6 +11906,105 @@ function getFestiveContract(token, contractId) {
   }
 }
 
+function deleteFestiveContract(token, contractId) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var cleanId = String(contractId || '').trim();
+    if (!cleanId) {
+      throw new Error('VALIDATION: Thiếu mã định danh hợp đồng để xóa.');
+    }
+    lock.waitLock(10000);
+    acquired = true;
+
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACTS_SHEET_NAME, FESTIVE_CONTRACT_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    var targetRowIndex = -1;
+    var targetRow = null;
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '') === cleanId) {
+        targetRowIndex = i + 1;
+        targetRow = rows[i];
+        break;
+      }
+    }
+    if (!targetRow) {
+      throw new Error('NOT_FOUND: Không tìm thấy hợp đồng để xóa.');
+    }
+    warehouseResolveAuthorizedFestiveWarehouse_(actor, targetRow[3]);
+    var deletedContractNumber = String(targetRow[1] || cleanId);
+
+    [targetRow[30], targetRow[31]].forEach(function(fid) {
+      if (!fid) return;
+      try {
+        var f = DriveApp.getFileById(String(fid));
+        if (f && typeof f.setTrashed === 'function') f.setTrashed(true);
+      } catch (eTrash) {}
+    });
+
+    sheet.deleteRow(targetRowIndex);
+
+    var deletedAppendices = 0;
+    try {
+      var appSheet = getPurchaseSpreadsheet_().getSheetByName(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME);
+      if (appSheet && appSheet.getLastRow() > 1) {
+        var appRows = appSheet.getDataRange().getValues();
+        for (var k = appRows.length - 1; k >= 1; k--) {
+          if (String(appRows[k][2] || '') === cleanId) {
+            [appRows[k][10], appRows[k][11]].forEach(function(afid) {
+              if (!afid) return;
+              try {
+                var af = DriveApp.getFileById(String(afid));
+                if (af && typeof af.setTrashed === 'function') af.setTrashed(true);
+              } catch (eAppTrash) {}
+            });
+            appSheet.deleteRow(k + 1);
+            deletedAppendices++;
+          }
+        }
+      }
+    } catch (eApp) {
+      Logger.log('deleteFestiveContract appendix cascade error: ' + eApp);
+    }
+
+    try {
+      var docSheet = getPurchaseSpreadsheet_().getSheetByName(FESTIVE_DOCUMENTS_SHEET_);
+      if (docSheet && docSheet.getLastRow() > 1) {
+        var docRows = docSheet.getDataRange().getValues();
+        for (var d = docRows.length - 1; d >= 1; d--) {
+          if (String(docRows[d][3] || '') === cleanId) {
+            var dfid = String(docRows[d][0] || '');
+            if (dfid) {
+              try {
+                var df = DriveApp.getFileById(dfid);
+                if (df && typeof df.setTrashed === 'function') df.setTrashed(true);
+              } catch (eDocTrash) {}
+            }
+            docSheet.deleteRow(d + 1);
+          }
+        }
+      }
+    } catch (eDocs) {
+      Logger.log('deleteFestiveContract documents cascade error: ' + eDocs);
+    }
+
+    SpreadsheetApp.flush();
+    return {
+      success: true,
+      contractId: cleanId,
+      contractNumber: deletedContractNumber,
+      deletedAppendices: deletedAppendices,
+      message: 'Đã xóa hợp đồng ' + deletedContractNumber + ' thành công.'
+    };
+  } catch (error) {
+    Logger.log('deleteFestiveContract error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
 function saveFestiveContractAppendix(token, payload) {
   var lock = LockService.getScriptLock();
   var acquired = false;
@@ -11730,37 +12012,84 @@ function saveFestiveContractAppendix(token, payload) {
     var actor = purchaseRequireActor_(token);
     lock.waitLock(10000);
     acquired = true;
-    if (!payload || !String(payload.contractId || '').trim() || !String(payload.appendixNumber || '').trim()) {
+    var editId = String((payload && payload.appendixId) || '').trim();
+    if (!payload || !String(payload.appendixNumber || '').trim() || (!editId && !String(payload.contractId || '').trim())) {
       throw new Error('VALIDATION: Cần chọn hợp đồng gốc và nhập số phụ lục.');
     }
-    var contractResult = getFestiveContract(token, payload.contractId);
-    if (!contractResult.success) throw new Error(contractResult.message);
-    var contract = contractResult.contract;
-    var appendixDate = String(payload.appendixDate || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(appendixDate) || isNaN(new Date(appendixDate + 'T00:00:00').getTime())) {
-      throw new Error('VALIDATION: Ngày phụ lục không hợp lệ.');
-    }
-    var revisedAmount = payload.revisedAmount === '' || payload.revisedAmount === null || payload.revisedAmount === undefined
-      ? contract.contractAmount
-      : Number(payload.revisedAmount);
-    if (!isFinite(revisedAmount) || revisedAmount <= 0) throw new Error('VALIDATION: Giá trị hợp đồng điều chỉnh phải lớn hơn 0.');
-    var terms = festiveContractNormalizeTerms_(payload.terms || []);
     var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME, FESTIVE_CONTRACT_APPENDIX_HEADERS_);
     var rows = sheet.getDataRange().getValues();
+    var targetRowIndex = -1;
+    var existingRow = null;
+    if (editId) {
+      for (var ei = 1; ei < rows.length; ei++) {
+        if (String(rows[ei][0] || '').trim() === editId) {
+          targetRowIndex = ei + 1;
+          existingRow = rows[ei];
+          break;
+        }
+      }
+      if (!existingRow) {
+        throw new Error('NOT_FOUND: Không tìm thấy phụ lục hợp đồng để cập nhật.');
+      }
+      warehouseResolveAuthorizedFestiveWarehouse_(actor, existingRow[3]);
+    }
+    var contractId = existingRow ? existingRow[2] : payload.contractId;
+    var contractResult = getFestiveContract(token, contractId);
+    if (!contractResult.success) throw new Error(contractResult.message);
+    var contract = contractResult.contract;
+    var appendixDate = festiveFormatIsoDate_(payload.appendixDate);
+    if (!appendixDate || !/^\d{4}-\d{2}-\d{2}$/.test(appendixDate) || isNaN(new Date(appendixDate + 'T00:00:00').getTime())) {
+      appendixDate = Utilities.formatDate(new Date(), getSystemTimeZone_(), 'yyyy-MM-dd');
+    }
+    var rawRev = payload.revisedAmount;
+    var parsedRev = (rawRev === '' || rawRev === null || rawRev === undefined || Number(rawRev) === 0)
+      ? contract.contractAmount
+      : Number(rawRev);
+    var revisedAmount = parsedRev;
+    if (!isFinite(revisedAmount) || revisedAmount <= 0) throw new Error('VALIDATION: Giá trị hợp đồng điều chỉnh phải lớn hơn 0.');
+    var terms = festiveContractNormalizeTerms_(payload.terms || []);
+    var cleanNumber = String(payload.appendixNumber).trim();
     for (var i = 1; i < rows.length; i++) {
-      if (String(rows[i][1] || '').trim().toLowerCase() === String(payload.appendixNumber).trim().toLowerCase() &&
+      if (editId && String(rows[i][0] || '').trim() === editId) continue;
+      if (String(rows[i][1] || '').trim().toLowerCase() === cleanNumber.toLowerCase() &&
           String(rows[i][3] || '').trim().toUpperCase() === contract.festiveWarehouse) {
         throw new Error('DUPLICATE: Số phụ lục đã tồn tại trong kho.');
       }
     }
     var now = formatIsoUtc_(new Date());
+    if (existingRow) {
+      [existingRow[10], existingRow[11]].forEach(function(fid) {
+        if (!fid) return;
+        try {
+          var f = DriveApp.getFileById(String(fid));
+          if (f && typeof f.setTrashed === 'function') f.setTrashed(true);
+        } catch (eTrash) {}
+      });
+      var updatedRow = [
+        editId,
+        cleanNumber,
+        contract.contractId,
+        contract.festiveWarehouse,
+        appendixDate,
+        revisedAmount,
+        JSON.stringify(terms),
+        String(existingRow[7] || actor.username || ''),
+        existingRow[8] || now,
+        now,
+        '',
+        ''
+      ];
+      sheet.getRange(targetRowIndex, 1, 1, FESTIVE_CONTRACT_APPENDIX_HEADERS_.length).setValues([updatedRow]);
+      SpreadsheetApp.flush();
+      return { success: true, updated: true, appendix: festiveContractAppendixRead_(updatedRow), contract: contract };
+    }
     var row = [
-      Utilities.getUuid(), String(payload.appendixNumber).trim(), contract.contractId, contract.festiveWarehouse,
+      Utilities.getUuid(), cleanNumber, contract.contractId, contract.festiveWarehouse,
       appendixDate, revisedAmount, JSON.stringify(terms), String(actor.username || ''), now, now, '', ''
     ];
     sheet.appendRow(row);
     SpreadsheetApp.flush();
-    return { success: true, appendix: festiveContractAppendixRead_(row), contract: contract };
+    return { success: true, updated: false, appendix: festiveContractAppendixRead_(row), contract: contract };
   } catch (error) {
     Logger.log('saveFestiveContractAppendix error: ' + error);
     return { success: false, message: String(error && error.message || error) };
@@ -11769,19 +12098,107 @@ function saveFestiveContractAppendix(token, payload) {
   }
 }
 
-function festiveContractAppendixRead_(row) {
-  var terms;
+function updateFestiveContractAppendix(token, appendixId, payload) {
+  var cleanId = String(appendixId || '').trim();
+  if (!cleanId) {
+    return { success: false, message: 'VALIDATION: Thiếu mã định danh phụ lục để cập nhật.' };
+  }
+  return saveFestiveContractAppendix(token, Object.assign({}, payload || {}, { appendixId: cleanId }));
+}
+
+function deleteFestiveContractAppendix(token, appendixId) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
   try {
-    terms = JSON.parse(String(row[6] || '[]'));
+    var actor = purchaseRequireActor_(token);
+    var cleanId = String(appendixId || '').trim();
+    if (!cleanId) {
+      throw new Error('VALIDATION: Thiếu mã định danh phụ lục hợp đồng để xóa.');
+    }
+    lock.waitLock(10000);
+    acquired = true;
+
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME, FESTIVE_CONTRACT_APPENDIX_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    var targetRowIndex = -1;
+    var targetRow = null;
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '').trim() === cleanId) {
+        targetRowIndex = i + 1;
+        targetRow = rows[i];
+        break;
+      }
+    }
+    if (!targetRow) {
+      throw new Error('NOT_FOUND: Không tìm thấy phụ lục hợp đồng để xóa.');
+    }
+    warehouseResolveAuthorizedFestiveWarehouse_(actor, targetRow[3]);
+    var deletedAppendixNumber = String(targetRow[1] || cleanId).trim();
+    var parentContractId = String(targetRow[2] || '').trim();
+
+    [targetRow[10], targetRow[11]].forEach(function(fid) {
+      if (!fid) return;
+      try {
+        var f = DriveApp.getFileById(String(fid));
+        if (f && typeof f.setTrashed === 'function') f.setTrashed(true);
+      } catch (eTrash) {}
+    });
+
+    sheet.deleteRow(targetRowIndex);
+
+    try {
+      var docSheet = getPurchaseSpreadsheet_().getSheetByName(FESTIVE_DOCUMENTS_SHEET_);
+      if (docSheet && docSheet.getLastRow() > 1) {
+        var docRows = docSheet.getDataRange().getValues();
+        for (var d = docRows.length - 1; d >= 1; d--) {
+          if (String(docRows[d][2] || '').trim().toUpperCase() === 'APPENDIX' &&
+              String(docRows[d][3] || '').trim() === parentContractId &&
+              String(docRows[d][6] || '').trim() === deletedAppendixNumber) {
+            var dfid = String(docRows[d][0] || '');
+            if (dfid) {
+              try {
+                var df = DriveApp.getFileById(dfid);
+                if (df && typeof df.setTrashed === 'function') df.setTrashed(true);
+              } catch (eDocTrash) {}
+            }
+            docSheet.deleteRow(d + 1);
+          }
+        }
+      }
+    } catch (eDocs) {
+      Logger.log('deleteFestiveContractAppendix documents cleanup error: ' + eDocs);
+    }
+
+    SpreadsheetApp.flush();
+    return {
+      success: true,
+      appendixId: cleanId,
+      contractId: parentContractId,
+      appendixNumber: deletedAppendixNumber,
+      message: 'Đã xóa phụ lục ' + deletedAppendixNumber + ' thành công.'
+    };
   } catch (error) {
-    throw new Error('DATA_INVALID: Điều khoản phụ lục không đọc được.');
+    Logger.log('deleteFestiveContractAppendix error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function festiveContractAppendixRead_(row) {
+  var terms = [];
+  try {
+    var parsedTerms = JSON.parse(String(row[6] || '[]'));
+    if (Array.isArray(parsedTerms)) terms = parsedTerms;
+  } catch (error) {
+    terms = [];
   }
   return {
-    appendixId: String(row[0] || ''),
-    appendixNumber: String(row[1] || ''),
-    contractId: String(row[2] || ''),
-    festiveWarehouse: String(row[3] || ''),
-    appendixDate: String(row[4] || ''),
+    appendixId: String(row[0] || '').trim(),
+    appendixNumber: String(row[1] || '').trim(),
+    contractId: String(row[2] || '').trim(),
+    festiveWarehouse: String(row[3] || '').trim().toUpperCase(),
+    appendixDate: festiveFormatIsoDate_(row[4]),
     revisedAmount: Number(row[5]) || 0,
     terms: terms,
     createdBy: String(row[7] || ''),
@@ -11794,7 +12211,8 @@ function festiveContractAppendixRead_(row) {
 function getFestiveContractAppendices(token, contractId) {
   try {
     var actor = purchaseRequireActor_(token);
-    var contractResult = getFestiveContract(token, contractId);
+    var targetId = String(contractId || '').trim();
+    var contractResult = getFestiveContract(token, targetId);
     if (!contractResult.success) throw new Error(contractResult.message);
     var warehouseCode = contractResult.contract.festiveWarehouse;
     warehouseResolveAuthorizedFestiveWarehouse_(actor, warehouseCode);
@@ -11802,7 +12220,7 @@ function getFestiveContractAppendices(token, contractId) {
     var rows = sheet.getDataRange().getValues();
     var appendices = [];
     for (var i = 1; i < rows.length; i++) {
-      if (String(rows[i][2] || '') === String(contractId)) appendices.push(festiveContractAppendixRead_(rows[i]));
+      if (String(rows[i][2] || '').trim() === targetId) appendices.push(festiveContractAppendixRead_(rows[i]));
     }
     return { success: true, appendices: appendices };
   } catch (error) {
@@ -11811,176 +12229,938 @@ function getFestiveContractAppendices(token, contractId) {
   }
 }
 
-function festiveContractBuildDocument_(record, appendix, format, logo, payment) {
+function festiveContractBuildDocument_(record, appendix, format, logo, payment, liquidation) {
   if (format !== 'PDF' && format !== 'DOCX') throw new Error('Chỉ hỗ trợ PDF hoặc Word.');
   var title = appendix ? 'Phu luc hop dong ' + appendix.appendixNumber : 'Hop dong mua ban ' + record.contractNumber;
   if (payment) title = 'De nghi thanh toan ' + record.contractNumber;
+  if (liquidation) title = 'Bien ban thanh ly ' + record.contractNumber;
   var safeName = title.replace(/[\\/:*?"<>|]/g, '-');
   var document = DocumentApp.create(safeName);
   var body = document.getBody();
   body.clear();
   body.setMarginTop(42).setMarginBottom(42).setMarginLeft(54).setMarginRight(54);
 
-  if (logo) {
-    var imageData = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(logo);
-    if (!imageData || logo.length > 1500000) throw new Error('Logo không hợp lệ.');
-    var img = body.appendImage(Utilities.newBlob(Utilities.base64Decode(imageData[1]), 'image/png', 'logo.png'));
-    var scale = Math.min(1, 150 / img.getWidth(), 68 / img.getHeight());
-    img.setWidth(Math.max(1, Math.round(img.getWidth() * scale))).setHeight(Math.max(1, Math.round(img.getHeight() * scale)));
+  var H_ALIGN = (typeof DocumentApp !== 'undefined' && DocumentApp.HorizontalAlignment)
+    ? DocumentApp.HorizontalAlignment
+    : { LEFT: 'LEFT', CENTER: 'CENTER', RIGHT: 'RIGHT', JUSTIFY: 'JUSTIFY' };
+
+  function decodePngLogoBlob_(dataUri) {
+    if (!dataUri) return null;
+    var imageData = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUri));
+    if (!imageData || String(dataUri).length > 1500000) throw new Error('Logo không hợp lệ.');
+    return Utilities.newBlob(Utilities.base64Decode(imageData[1]), 'image/png', 'logo.png');
   }
-  function addParagraph(text, style) {
+
+  var NORMAL_HEADING_ = (typeof DocumentApp !== 'undefined' && DocumentApp.ParagraphHeading && DocumentApp.ParagraphHeading.NORMAL) || 'NORMAL';
+
+  function styleParagraph_(p, opts) {
+    if (!p || !opts) return p;
+    if (opts.heading && typeof p.setHeading === 'function') p.setHeading(opts.heading);
+    if (opts.align && typeof p.setAlignment === 'function') p.setAlignment(opts.align);
+    if (opts.before !== undefined && typeof p.setSpacingBefore === 'function') p.setSpacingBefore(opts.before);
+    if (opts.after !== undefined && typeof p.setSpacingAfter === 'function') p.setSpacingAfter(opts.after);
+    if (opts.indentStart !== undefined && typeof p.setIndentStart === 'function') p.setIndentStart(opts.indentStart);
+    if (opts.indentFirstLine !== undefined && typeof p.setIndentFirstLine === 'function') p.setIndentFirstLine(opts.indentFirstLine);
+    if (opts.lineSpacing !== undefined && typeof p.setLineSpacing === 'function') p.setLineSpacing(opts.lineSpacing);
+    if (typeof p.editAsText === 'function') {
+      var t = p.editAsText();
+      if (t) {
+        var defaultBold = opts.bold !== undefined ? Boolean(opts.bold) : Boolean(opts.heading && opts.heading !== NORMAL_HEADING_);
+        if (typeof t.setFontFamily === 'function') t.setFontFamily('Times New Roman');
+        if (opts.size !== undefined && typeof t.setFontSize === 'function') t.setFontSize(opts.size);
+        if (typeof t.setBold === 'function') t.setBold(defaultBold);
+        if (typeof t.setItalic === 'function') t.setItalic(Boolean(opts.italic));
+        if (typeof t.setUnderline === 'function') t.setUnderline(Boolean(opts.underline));
+        if (Array.isArray(opts.runs) && opts.runs.length && typeof t.setBold === 'function') {
+          var offset = 0;
+          opts.runs.forEach(function(run) {
+            var rLen = String(run && run.text || '').length;
+            if (rLen > 0) {
+              var endIdx = offset + rLen - 1;
+              if (run.bold !== undefined) t.setBold(offset, endIdx, Boolean(run.bold));
+              if (run.italic !== undefined && typeof t.setItalic === 'function') t.setItalic(offset, endIdx, Boolean(run.italic));
+              if (run.underline !== undefined && typeof t.setUnderline === 'function') t.setUnderline(offset, endIdx, Boolean(run.underline));
+              if (run.size !== undefined && typeof t.setFontSize === 'function') t.setFontSize(offset, endIdx, run.size);
+            }
+            offset += rLen;
+          });
+        }
+      }
+    }
+    return p;
+  }
+
+  function addParagraph(text, styleOrOpts) {
     var paragraph = body.appendParagraph(String(text || ''));
-    if (style) paragraph.setHeading(style);
+    if (typeof styleOrOpts === 'string') {
+      if (typeof paragraph.setHeading === 'function') paragraph.setHeading(styleOrOpts);
+    } else if (styleOrOpts && typeof styleOrOpts === 'object') {
+      styleParagraph_(paragraph, styleOrOpts);
+    }
     return paragraph;
   }
-  function addParty(label, party, fallbackTaxCode) {
-    addParagraph(label, DocumentApp.ParagraphHeading.HEADING2);
-    var rows = [
-      ['Tên / Name', [party.name, party.nameEn].filter(Boolean).join('\n')],
-      ['Địa chỉ / Address', party.address],
-      ['MST / Tax Code', party.taxCode || fallbackTaxCode],
-      ['Đại diện / Represented by', party.representative],
-      ['Chức vụ / Position', party.position]
-    ];
-    if (party.phone) rows.push(['Điện thoại / Phone', party.phone]);
-    if (party.email) rows.push(['Email', party.email]);
-    if (party.website) rows.push(['Website', party.website]);
-    if (party.bankAccount) rows.push(['Tài khoản / Bank account', party.bankAccount]);
-    if (party.buyerName) rows.push(['Người mua hàng / Buyer', party.buyerName]);
-    if (party.authorization) rows.push(['Giấy ủy quyền / Authorization', party.authorization]);
-    if (party.bankAccountHolder) rows.push(['Chủ tài khoản / Bank account holder', party.bankAccountHolder]);
-    if (party.bankName) rows.push(['Ngân hàng / Bank name', party.bankName]);
-    if (party.bankAccountNumber) rows.push(['Số tài khoản / Bank account number', party.bankAccountNumber]);
-    body.appendTable(rows.map(function(row) { return [row[0], row[1] || '']; }));
+
+  function addRichTable_(rows, opts) {
+    var cfg = opts || {};
+    var table = body.appendTable(rows.map(function(row) {
+      return row.map(function(cell) {
+        return cell && typeof cell === 'object' && cell.text !== undefined ? String(cell.text) : String(cell == null ? '' : cell);
+      });
+    }));
+    if (!table) return null;
+    if (cfg.borderWidth !== undefined && typeof table.setBorderWidth === 'function') {
+      table.setBorderWidth(cfg.borderWidth);
+    }
+    if (cfg.borderColor && typeof table.setBorderColor === 'function') {
+      table.setBorderColor(cfg.borderColor);
+    }
+    if (cfg.boxOnly && typeof table.setBoxOnly === 'function') {
+      table.setBoxOnly(true);
+    }
+    if (Array.isArray(cfg.colWidths) && typeof table.setColumnWidth === 'function') {
+      cfg.colWidths.forEach(function(w, idx) { table.setColumnWidth(idx, w); });
+    }
+    if (typeof table.getRow === 'function') {
+      rows.forEach(function(row, rIdx) {
+        var rowHandle = table.getRow(rIdx);
+        if (!rowHandle || typeof rowHandle.getCell !== 'function') return;
+        row.forEach(function(cellDef, cIdx) {
+          var cell = rowHandle.getCell(cIdx);
+          if (!cell) return;
+          if (typeof DocumentApp !== 'undefined' && DocumentApp.VerticalAlignment && typeof cell.setVerticalAlignment === 'function') {
+            cell.setVerticalAlignment(DocumentApp.VerticalAlignment.TOP);
+          }
+          if (cfg.padding) {
+            if (cfg.padding.top !== undefined && typeof cell.setPaddingTop === 'function') cell.setPaddingTop(cfg.padding.top);
+            if (cfg.padding.bottom !== undefined && typeof cell.setPaddingBottom === 'function') cell.setPaddingBottom(cfg.padding.bottom);
+            if (cfg.padding.left !== undefined && typeof cell.setPaddingLeft === 'function') cell.setPaddingLeft(cfg.padding.left);
+            if (cfg.padding.right !== undefined && typeof cell.setPaddingRight === 'function') cell.setPaddingRight(cfg.padding.right);
+          }
+          if (cellDef && typeof cellDef === 'object' && cellDef.lines && typeof cell.clear === 'function' && typeof cell.appendParagraph === 'function') {
+            cell.clear();
+            var reuseFirst = typeof cell.getNumChildren === 'function' && cell.getNumChildren() > 0 && typeof cell.getChild === 'function';
+            cellDef.lines.forEach(function(line, lIdx) {
+              var p = (lIdx === 0 && reuseFirst) ? cell.getChild(0).asParagraph() : cell.appendParagraph(String(line.text || ''));
+              if (lIdx === 0 && reuseFirst && typeof p.setText === 'function') {
+                p.setText(String(line.text || ''));
+              }
+              styleParagraph_(p, line);
+            });
+          } else if (cellDef && typeof cellDef === 'object' && typeof cell.getChild === 'function') {
+            var pChild = cell.getChild(0);
+            if (pChild && typeof pChild.asParagraph === 'function') {
+              styleParagraph_(pChild.asParagraph(), cellDef);
+            }
+          } else if (cfg.defaultSize !== undefined && typeof cell.getChild === 'function') {
+            var pDef = cell.getChild(0);
+            if (pDef && typeof pDef.asParagraph === 'function') {
+              styleParagraph_(pDef.asParagraph(), { size: cfg.defaultSize, after: 2 });
+            }
+          }
+        });
+      });
+    }
+    return table;
   }
-  function addTerms(terms) {
-    (terms || []).forEach(function(term, index) {
-      addParagraph(term.titleVi || term.titleEn || ('ĐIỀU KHOẢN BỔ SUNG ' + (index + 1)), DocumentApp.ParagraphHeading.HEADING2);
-      if (term.titleVi && term.titleEn) addParagraph(term.titleEn);
-      addParagraph(term.textVi || '');
-      addParagraph(term.textEn || '');
-    });
-  }
-  function addSignatures() {
-    body.appendTable([
-      ['ĐẠI DIỆN BÊN A / FOR AND ON BEHALF OF PARTY A', 'ĐẠI DIỆN BÊN B / FOR AND ON BEHALF OF PARTY B'],
-      ['', ''],
-      ['', ''],
-      [record.partyA.representative + ' / ' + record.partyA.position, record.partyB.representative + ' / ' + record.partyB.position]
-    ]);
-  }
+
   function formatDate(date) {
-    var parts = String(date || '').split('-');
+    var iso = festiveFormatIsoDate_(date);
+    var parts = String(iso || '').split('-');
     return parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] : String(date || '');
   }
-  function addParties() {
-    addParty('Bên A / PARTY A', record.partyA, '');
-    addParagraph('Sau đây gọi là “Bên A” / Hereunder is referred to as “Party A”.');
-    addParty('Bên B / PARTY B', Object.assign({ phone: record.phone, email: record.email }, record.partyB), record.taxCode);
-    addParagraph('Sau đây gọi là “Bên B” / Hereunder is referred to as “Party B”.');
+
+  function formatDateViLong_(date) {
+    var iso = festiveFormatIsoDate_(date);
+    var parts = String(iso || '').split('-');
+    return parts.length === 3
+      ? ('ngày ' + parts[2] + ' tháng ' + parts[1] + ' năm ' + parts[0])
+      : String(date || '');
   }
+
+  function formatDateEnLong_(date) {
+    var iso = festiveFormatIsoDate_(date);
+    var parts = String(iso || '').split('-');
+    if (parts.length !== 3) return String(date || '');
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var mIdx = parseInt(parts[1], 10) - 1;
+    var day = parseInt(parts[2], 10);
+    var suffix = (day % 10 === 1 && day !== 11) ? 'st' : (day % 10 === 2 && day !== 12) ? 'nd' : (day % 10 === 3 && day !== 13) ? 'rd' : 'th';
+    return (months[mIdx] || parts[1]) + ' ' + day + suffix + ' ' + parts[0];
+  }
+
+  function addBilingualMotto_() {
+    addParagraph('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', { heading: DocumentApp.ParagraphHeading.HEADING1, align: H_ALIGN.CENTER, bold: true, size: 11.5, before: 0, after: 1 });
+    addParagraph('Độc Lập – Tự Do – Hạnh Phúc', { align: H_ALIGN.CENTER, bold: true, size: 11, before: 0, after: 1 });
+    addParagraph('SOCIALIST REPUBLIC OF VIETNAM', { align: H_ALIGN.CENTER, italic: true, size: 11, before: 0, after: 1 });
+    addParagraph('Independence – Freedom – Happiness', { align: H_ALIGN.CENTER, italic: true, size: 10.5, before: 0, after: 1 });
+    addParagraph('---oOo---', { align: H_ALIGN.CENTER, size: 10.5, before: 0, after: 6 });
+  }
+
+  function bilingualRuns_(viText, enText, opts) {
+    var cfg = opts || {};
+    var sep = cfg.sep !== undefined ? cfg.sep : ' / ';
+    var suffix = cfg.suffix || '';
+    var runs = [];
+    if (viText) {
+      runs.push({
+        text: viText + (enText ? sep : ''),
+        bold: Boolean(cfg.viBold),
+        italic: false,
+        underline: Boolean(cfg.underline)
+      });
+    }
+    if (enText) {
+      runs.push({
+        text: enText,
+        bold: Boolean(cfg.enBold),
+        italic: true,
+        underline: Boolean(cfg.underline)
+      });
+    }
+    if (suffix) {
+      runs.push({
+        text: suffix,
+        bold: Boolean(cfg.suffixBold),
+        italic: Boolean(cfg.suffixItalic),
+        underline: Boolean(cfg.underline)
+      });
+    }
+    return {
+      text: (viText || '') + (enText ? (viText ? sep : '') + enText : '') + suffix,
+      runs: runs
+    };
+  }
+
+  function escapeRegExp_(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function buildEmphasisRuns_(text, isEn, extraBoldTerms) {
+    var str = String(text || '');
+    if (!str) return null;
+    if (/^(?:\d+(?:\.\d+)+\t)?(?:Bên A|Bên B|Party A|Party B)\s*:\s*$/i.test(str.trim())) {
+      return [{ text: str, bold: true, italic: Boolean(isEn) }];
+    }
+    var patterns = [
+      '[“"](?:Bên A|Bên B|Bên|Các Bên|Party A|Party B|Party|Parties|Bất Khả Kháng|Force Majeure|Hợp đồng|Agreement)[”"]',
+      '\\d{1,3}(?:[.,]\\d{3})+\\s*(?:VNĐ|VND|vnd|đồng)',
+      '\\d+(?:[.,]\\d+)?%'
+    ];
+    if (Array.isArray(extraBoldTerms)) {
+      extraBoldTerms.forEach(function(term) {
+        var clean = String(term || '').trim();
+        if (clean.length >= 2) patterns.push(escapeRegExp_(clean));
+      });
+    }
+    var re = new RegExp('(' + patterns.join('|') + ')', 'g');
+    var runs = [];
+    var lastIdx = 0;
+    var match;
+    while ((match = re.exec(str)) !== null) {
+      if (match.index > lastIdx) {
+        runs.push({ text: str.slice(lastIdx, match.index), bold: false, italic: Boolean(isEn) });
+      }
+      runs.push({ text: match[0], bold: true, italic: Boolean(isEn) });
+      lastIdx = match.index + match[0].length;
+    }
+    if (!runs.length) return null;
+    if (lastIdx < str.length) {
+      runs.push({ text: str.slice(lastIdx), bold: false, italic: Boolean(isEn) });
+    }
+    return runs;
+  }
+
+  function addEmphasizedParagraph_(text, opts) {
+    var cfg = Object.assign({}, opts || {});
+    if (!cfg.runs) {
+      var runs = buildEmphasisRuns_(text, Boolean(cfg.italic), cfg.extraBoldTerms);
+      if (runs) cfg.runs = runs;
+    }
+    return addParagraph(text, cfg);
+  }
+
+  function formatPositionCell_(positionText) {
+    var pos = String(positionText || '').trim();
+    var slashIdx = pos.indexOf('/');
+    if (slashIdx > 0 && slashIdx < pos.length - 1) {
+      var viPart = pos.slice(0, slashIdx + 1);
+      var enPart = pos.slice(slashIdx + 1);
+      return {
+        text: pos,
+        runs: [
+          { text: viPart, bold: false, italic: false },
+          { text: enPart, bold: false, italic: true }
+        ],
+        size: 10.5,
+        after: 1
+      };
+    }
+    return { text: pos, bold: false, italic: false, size: 10.5, after: 1 };
+  }
+
+  function normalizeViUpper_(text) {
+    return String(text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[đĐ]/g, 'D')
+      .replace(/[^A-Za-z0-9\s]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+  }
+
+  function translateBankBranchSuffix_(rawSuffix) {
+    var s = String(rawSuffix || '').trim();
+    if (!s) return '';
+    var key = normalizeViUpper_(s);
+    if (/^(?:CHI NHANH|CN)\s+/.test(key)) {
+      var core = s.replace(/^\s*(?:Chi\s+nhánh|CN)\s+/i, '').trim();
+      var coreKey = normalizeViUpper_(core);
+      if (coreKey === 'HA NOI' || coreKey === 'TP HA NOI' || coreKey === 'THANH PHO HA NOI') return 'Hanoi Branch';
+      if (coreKey === 'HO CHI MINH' || coreKey === 'TP HO CHI MINH' || coreKey === 'TP HCM' || coreKey === 'HCM') return 'Ho Chi Minh City Branch';
+      if (coreKey === 'DA NANG' || coreKey === 'TP DA NANG') return 'Da Nang Branch';
+      if (coreKey === 'SAI GON' || coreKey === 'SAIGON') return 'Saigon Branch';
+      return core + ' Branch';
+    }
+    return s;
+  }
+
+  var BANK_NAME_EN_RULES_ = [
+    { re: /NGOAI THUONG/, full: 'Joint Stock Commercial Bank for Foreign Trade of Vietnam (VIETCOMBANK)' },
+    { shortRe: /^NGAN HANG\s+VIETCOMBANK$|^VCB$/, shortEn: 'VIETCOMBANK', re: /^VIETCOMBANK$/, full: 'Joint Stock Commercial Bank for Foreign Trade of Vietnam (VIETCOMBANK)' },
+    { shortRe: /^NGAN HANG\s+TECHCOMBANK$/, shortEn: 'TECHCOMBANK', re: /KY THUONG|TECHCOMBANK/, full: 'Vietnam Technological and Commercial Joint Stock Bank (TECHCOMBANK)' },
+    { shortRe: /^NGAN HANG\s+VIETINBANK$/, shortEn: 'VIETINBANK', re: /CONG THUONG|VIETINBANK/, full: 'Vietnam Joint Stock Commercial Bank for Industry and Trade (VIETINBANK)' },
+    { shortRe: /^NGAN HANG\s+BIDV$/, shortEn: 'BIDV', re: /DAU TU VA PHAT TRIEN|BIDV/, full: 'Joint Stock Commercial Bank for Investment and Development of Vietnam (BIDV)' },
+    { shortRe: /^NGAN HANG\s+AGRIBANK$/, shortEn: 'AGRIBANK', re: /NONG NGHIEP|AGRIBANK/, full: 'Vietnam Bank for Agriculture and Rural Development (AGRIBANK)' },
+    { shortRe: /^NGAN HANG\s+ACB$/, shortEn: 'ACB', re: /A CHAU|\bACB\b/, full: 'Asia Commercial Joint Stock Bank (ACB)' },
+    { shortRe: /^NGAN HANG\s+(?:MB|MBBANK)$/, shortEn: 'MBBANK', re: /QUAN DOI|\bMBBANK\b|\bMB\b/, full: 'Military Commercial Joint Stock Bank (MBBANK)' },
+    { shortRe: /^NGAN HANG\s+VPBANK$/, shortEn: 'VPBANK', re: /VIET NAM THINH VUONG|VPBANK/, full: 'Vietnam Prosperity Joint Stock Commercial Bank (VPBANK)' },
+    { shortRe: /^NGAN HANG\s+SACOMBANK$/, shortEn: 'SACOMBANK', re: /SAI GON THUONG TIN|SACOMBANK/, full: 'Saigon Thuong Tin Commercial Joint Stock Bank (SACOMBANK)' },
+    { shortRe: /^NGAN HANG\s+TPBANK$/, shortEn: 'TPBANK', re: /TIEN PHONG|TPBANK/, full: 'Tien Phong Commercial Joint Stock Bank (TPBANK)' },
+    { shortRe: /^NGAN HANG\s+HDBANK$/, shortEn: 'HDBANK', re: /PHAT TRIEN TP HO CHI MINH|HDBANK/, full: 'Ho Chi Minh City Development Joint Stock Commercial Bank (HDBANK)' },
+    { shortRe: /^NGAN HANG\s+VIB$/, shortEn: 'VIB', re: /QUOC TE|\bVIB\b/, full: 'Vietnam International Commercial Joint Stock Bank (VIB)' },
+    { re: /MIZUHO/, full: 'Mizuho Bank, Ltd.' },
+    { re: /SHINHAN/, full: 'Shinhan Bank Vietnam' },
+    { re: /HSBC/, full: 'HSBC Bank (Vietnam) Ltd.' },
+    { re: /STANDARD CHARTERED/, full: 'Standard Chartered Bank (Vietnam) Ltd.' }
+  ];
+
+  function translateBankNameEn_(bankName) {
+    var raw = String(bankName || '').trim();
+    if (!raw) return { vi: '', en: '' };
+    var slashIdx = raw.indexOf('/');
+    if (slashIdx > 0 && slashIdx < raw.length - 1) {
+      return { vi: raw.slice(0, slashIdx).trim(), en: raw.slice(slashIdx + 1).trim() };
+    }
+    var parts = raw.split(/\s+-\s+/);
+    var baseRaw = parts[0].trim();
+    var suffixRaw = parts.slice(1).join(' - ').trim();
+    var key = normalizeViUpper_(baseRaw);
+    var mappedBase = '';
+    for (var i = 0; i < BANK_NAME_EN_RULES_.length; i++) {
+      var rule = BANK_NAME_EN_RULES_[i];
+      if (rule.shortRe && rule.shortRe.test(key)) {
+        mappedBase = rule.shortEn;
+        break;
+      }
+      if (rule.re && rule.re.test(key)) {
+        mappedBase = rule.full;
+        break;
+      }
+    }
+    if (!mappedBase) {
+      mappedBase = baseRaw
+        .replace(/Ngân\s+hàng\s+TMCP/gi, 'Joint Stock Commercial Bank')
+        .replace(/Ngân\s+hàng\s+TNHH\s+MTV/gi, 'One Member Limited Liability Bank')
+        .replace(/Ngân\s+hàng\s+TNHH/gi, 'Limited Liability Bank')
+        .replace(/Ngân\s+hàng/gi, 'Bank')
+        .replace(/Việt\s+Nam/gi, 'Vietnam')
+        .trim();
+    }
+    var enSuffix = translateBankBranchSuffix_(suffixRaw);
+    return { vi: raw, en: enSuffix ? (mappedBase + ' - ' + enSuffix) : mappedBase };
+  }
+
+  function resolveBankHolderLines_(party) {
+    var raw = String((party && party.bankAccountHolder) || '').trim();
+    if (!raw) return { vi: '', en: '' };
+    var slashIdx = raw.indexOf('/');
+    if (slashIdx > 0 && slashIdx < raw.length - 1) {
+      return { vi: raw.slice(0, slashIdx).trim(), en: raw.slice(slashIdx + 1).trim() };
+    }
+    var explicitEn = String((party && party.bankAccountHolderEn) || '').trim();
+    if (explicitEn) return { vi: raw, en: explicitEn };
+    var partyNameEn = String((party && party.nameEn) || '').trim();
+    if (partyNameEn) {
+      var holderKey = normalizeViUpper_(raw);
+      var partyKey = normalizeViUpper_(party && party.name);
+      if (!partyKey || holderKey === partyKey || holderKey.indexOf(partyKey) >= 0 || partyKey.indexOf(holderKey) >= 0) {
+        return { vi: raw, en: partyNameEn };
+      }
+    }
+    var genericEn = raw
+      .replace(/(?:^|\s)(?:CÔNG|CONG)\s+TY\s+TNHH\s+MTV(?=\s|$)/gi, ' ONE MEMBER LIMITED LIABILITY COMPANY')
+      .replace(/(?:^|\s)(?:CÔNG|CONG)\s+TY\s+TNHH(?=\s|$)/gi, ' CO., LTD')
+      .replace(/(?:^|\s)(?:CÔNG|CONG)\s+TY\s+(?:CỔ|CO)\s+(?:PHẦN|PHAN)(?=\s|$)|(?:^|\s)CTCP(?=\s|$)/gi, ' JOINT STOCK COMPANY')
+      .trim();
+    return { vi: raw, en: genericEn !== raw ? genericEn : '' };
+  }
+
+  function addColonPartyTable_(viLabel, enLabel, party, fallbackTaxCode, options) {
+    var cfg = options || {};
+    var taxVal = party.taxCode || fallbackTaxCode || '';
+    var nameLines = [];
+    if (party.name) nameLines.push({ text: String(party.name).toUpperCase(), bold: true, italic: false, size: 10.5, after: 1 });
+    if (party.nameEn) nameLines.push({ text: String(party.nameEn).toUpperCase(), bold: true, italic: true, size: 10.5, after: 1 });
+    var headerLabel = bilingualRuns_(viLabel, enLabel, { viBold: true, enBold: true });
+    var addressLabel = bilingualRuns_('Địa chỉ', 'Address');
+    var taxLabel = bilingualRuns_(cfg.taxLabelVi || 'MST', cfg.taxLabelEn || 'Tax Code', {
+      sep: cfg.taxSep || ' / ',
+      suffix: cfg.taxSuffix || ''
+    });
+    var repLabel = bilingualRuns_('Đại diện', 'Represented by');
+    var posLabel = bilingualRuns_(cfg.posLabelVi || 'Chức vụ', cfg.posLabelEn || 'Position');
+    var rows = [
+      [
+        { text: headerLabel.text, runs: headerLabel.runs, size: 10.5, after: 1 },
+        { text: ':', bold: true, italic: false, size: 10.5, after: 1 },
+        nameLines.length ? { text: [party.name, party.nameEn].filter(Boolean).join('\n'), lines: nameLines } : { text: '', bold: false, italic: false, size: 10.5, after: 1 }
+      ],
+      [{ text: addressLabel.text, runs: addressLabel.runs, size: 10.5, after: 1 }, { text: ':', bold: false, italic: false, size: 10.5, after: 1 }, { text: party.address || '', bold: false, italic: false, size: 10.5, after: 1 }],
+      [{ text: taxLabel.text, runs: taxLabel.runs, size: 10.5, after: 1 }, { text: ':', bold: false, italic: false, size: 10.5, after: 1 }, { text: taxVal, bold: false, italic: false, size: 10.5, after: 1 }],
+      [{ text: repLabel.text, runs: repLabel.runs, size: 10.5, after: 1 }, { text: ':', bold: false, italic: false, size: 10.5, after: 1 }, { text: party.representative || '', bold: true, italic: false, size: 10.5, after: 1 }],
+      [{ text: posLabel.text, runs: posLabel.runs, size: 10.5, after: 1 }, { text: ':', bold: false, italic: false, size: 10.5, after: 1 }, formatPositionCell_(party.position)]
+    ];
+    if (party.buyerName) {
+      var buyerLabel = bilingualRuns_('Người mua hàng', 'Buyer');
+      rows.push([{ text: buyerLabel.text, runs: buyerLabel.runs, size: 10.5, after: 1 }, { text: ':', bold: false, italic: false, size: 10.5, after: 1 }, { text: party.buyerName, bold: false, italic: false, size: 10.5, after: 1 }]);
+    }
+    if (party.bankAccount) {
+      var shortBankLabel = bilingualRuns_('Tài khoản', 'Bank account');
+      rows.push([{ text: shortBankLabel.text, runs: shortBankLabel.runs, size: 10.5, after: 1 }, { text: ':', bold: false, italic: false, size: 10.5, after: 1 }, { text: party.bankAccount, bold: false, italic: false, size: 10.5, after: 1 }]);
+    }
+    addRichTable_(rows, { borderWidth: 0, colWidths: [166, 12, 304], padding: { top: 1, bottom: 1, left: 1, right: 2 } });
+
+    if (party.authorization) {
+      addParagraph('Theo giấy ủy quyền ' + party.authorization, { bold: false, italic: false, size: 10.5, before: 2, after: 0 });
+      addParagraph('Following Authorization ' + party.authorization, { bold: false, italic: true, size: 10.5, before: 0, after: 4 });
+    }
+    if (party.bankAccountHolder || party.bankName || party.bankAccountNumber) {
+      var bankRows = [];
+      if (party.bankAccountHolder) {
+        var holderLinesData = resolveBankHolderLines_(party);
+        var holderCellLines = [
+          { text: holderLinesData.vi, bold: false, italic: false, size: 10.5, before: 0, after: holderLinesData.en ? 0 : 1 }
+        ];
+        if (holderLinesData.en) {
+          holderCellLines.push({ text: holderLinesData.en, bold: false, italic: true, size: 10.5, before: 0, after: 1 });
+        }
+        bankRows.push([
+          {
+            text: 'Tài khoản Ngân hàng\nBank Account Holder Name',
+            lines: [
+              { text: 'Tài khoản Ngân hàng', bold: false, italic: false, size: 10.5, before: 0, after: 0 },
+              { text: 'Bank Account Holder Name', bold: false, italic: true, size: 10.5, before: 0, after: 1 }
+            ]
+          },
+          { text: ':', bold: false, italic: false, size: 10.5, after: 1 },
+          { text: [holderLinesData.vi, holderLinesData.en].filter(Boolean).join('\n'), lines: holderCellLines }
+        ]);
+      }
+      if (party.bankName) {
+        var bankNameLinesData = translateBankNameEn_(party.bankName);
+        var bankNameCellLines = [
+          { text: bankNameLinesData.vi, bold: false, italic: false, size: 10.5, before: 0, after: bankNameLinesData.en ? 0 : 1 }
+        ];
+        if (bankNameLinesData.en) {
+          bankNameCellLines.push({ text: bankNameLinesData.en, bold: false, italic: true, size: 10.5, before: 0, after: 1 });
+        }
+        bankRows.push([
+          {
+            text: 'Ngân hàng\nBank name',
+            lines: [
+              { text: 'Ngân hàng', bold: false, italic: false, size: 10.5, before: 0, after: 0 },
+              { text: 'Bank name', bold: false, italic: true, size: 10.5, before: 0, after: 1 }
+            ]
+          },
+          { text: ':', bold: false, italic: false, size: 10.5, after: 1 },
+          { text: [bankNameLinesData.vi, bankNameLinesData.en].filter(Boolean).join('\n'), lines: bankNameCellLines }
+        ]);
+      }
+      if (party.bankAccountNumber) {
+        bankRows.push([
+          {
+            text: 'Tài khoản số\nBank Account Number',
+            lines: [
+              { text: 'Tài khoản số', bold: false, italic: false, size: 10.5, before: 0, after: 0 },
+              { text: 'Bank Account Number', bold: false, italic: true, size: 10.5, before: 0, after: 1 }
+            ]
+          },
+          { text: ':', bold: false, italic: false, size: 10.5, after: 1 },
+          { text: party.bankAccountNumber, bold: true, italic: false, size: 10.5, after: 1 }
+        ]);
+      }
+      if (bankRows.length) {
+        addRichTable_(bankRows, { borderWidth: 0, colWidths: [166, 12, 304], padding: { top: 1, bottom: 1, left: 1, right: 2 } });
+      }
+    }
+  }
+
+  function addParties(options) {
+    var cfg = options || {};
+    addColonPartyTable_('Bên A', 'PARTY A', record.partyA || {}, '', cfg);
+    addEmphasizedParagraph_('Sau đây gọi là “Bên A”', { bold: false, italic: false, size: 10.5, before: 2, after: 0 });
+    addEmphasizedParagraph_('Hereunder is referred to as “Party A”', { bold: false, italic: true, size: 10.5, before: 0, after: 4 });
+    addColonPartyTable_('Bên B', 'PARTY B', record.partyB || {}, record.taxCode, cfg);
+    addEmphasizedParagraph_('Sau đây gọi là “Bên B”', { bold: false, italic: false, size: 10.5, before: 2, after: 0 });
+    addEmphasizedParagraph_('Hereunder is referred to as “Party B”', { bold: false, italic: true, size: 10.5, before: 0, after: 4 });
+  }
+
   function addAgreementPreamble() {
-    addParagraph('Bên A và Bên B sau đây được gọi riêng là một “Bên” và được gọi chung là “Các Bên”.');
-    addParagraph('Party A and Party B hereinafter are individually referred to as a “Party” and collectively as the “Parties”.');
-    addParagraph('Hai bên đồng ý ký Hợp đồng với các điều khoản sau:');
-    addParagraph('The Parties agree to enter into this Agreement on the following terms and conditions:');
+    addEmphasizedParagraph_('Bên A và Bên B sau đây được gọi riêng là một “Bên” và được gọi chung là “Các Bên”.', { bold: false, italic: false, size: 10.5, before: 2, after: 0 });
+    addEmphasizedParagraph_('Party A and Party B hereinafter singularly referred to as a “Party” and collectively as the “Parties”.', { bold: false, italic: true, size: 10.5, before: 0, after: 4 });
+    addParagraph('Hai bên đồng ý ký Hợp đồng với các điều khoản sau:', { bold: false, italic: false, size: 10.5, before: 0, after: 0 });
+    addParagraph('Two Parties agree to sign this Agreement with the following terms and conditions:', { bold: false, italic: true, size: 10.5, before: 0, after: 6 });
+  }
+
+  function parseClauseMarker_(line) {
+    var m = /^(\d+(?:\.\d+)+|[a-z]\.|[-–•])\s+(.*)$/.exec(String(line || '').trim());
+    if (!m) return null;
+    var marker = m[1];
+    var isSub = /^[a-z]\.$|^[-–•]$/.test(marker);
+    return { marker: marker, rest: m[2], isSub: isSub };
+  }
+
+  function addClauseParagraph_(line, opts) {
+    var cfg = opts || {};
+    var isEn = Boolean(cfg.italic);
+    var parsed = parseClauseMarker_(line);
+    var baseLeft = cfg.baseLeft != null ? cfg.baseLeft : 36;
+    var subLeft = cfg.subLeft != null ? cfg.subLeft : 54;
+    if (parsed) {
+      var indentStart = parsed.isSub ? subLeft : baseLeft;
+      var indentFirstLine = parsed.isSub ? baseLeft : 0;
+      return addEmphasizedParagraph_(parsed.marker + '\t' + parsed.rest, {
+        align: H_ALIGN.JUSTIFY,
+        bold: false,
+        italic: isEn,
+        size: 10.5,
+        indentStart: indentStart,
+        indentFirstLine: indentFirstLine,
+        before: cfg.before != null ? cfg.before : 2,
+        after: cfg.after != null ? cfg.after : 1,
+        extraBoldTerms: cfg.extraBoldTerms
+      });
+    }
+    var plainIndent = cfg.inheritIndent != null ? cfg.inheritIndent : 0;
+    return addEmphasizedParagraph_(line, {
+      align: H_ALIGN.JUSTIFY,
+      bold: false,
+      italic: isEn,
+      size: 10.5,
+      indentStart: plainIndent,
+      indentFirstLine: plainIndent,
+      before: cfg.before != null ? cfg.before : (isEn ? 0 : 2),
+      after: cfg.after != null ? cfg.after : (isEn ? 3 : 2),
+      extraBoldTerms: cfg.extraBoldTerms
+    });
+  }
+
+  function addBilingualClauseLines_(textVi, textEn, articleNum) {
+    var viLines = String(textVi || '').split(/\r?\n/).map(function(s) { return s.trim(); }).filter(Boolean);
+    var enLines = String(textEn || '').split(/\r?\n/).map(function(s) { return s.trim(); }).filter(Boolean);
+    var hasNumericMarker = viLines.some(function(l) { return /^\d+(?:\.\d+)+\s+/.test(l); });
+    if (articleNum && !hasNumericMarker) {
+      var subCounter = 0;
+      viLines = viLines.map(function(l) {
+        if (parseClauseMarker_(l) || /^ĐỂ LÀM CHỨNG|^LỜI CAM KẾT|^IN WITNESS/i.test(l)) return l;
+        subCounter += 1;
+        return articleNum + '.' + subCounter + ' ' + l;
+      });
+    }
+    if (viLines.length && enLines.length && viLines.length === enLines.length) {
+      for (var i = 0; i < viLines.length; i++) {
+        var viParsed = parseClauseMarker_(viLines[i]);
+        var inheritIndent = viParsed ? (viParsed.isSub ? 54 : 36) : 0;
+        addClauseParagraph_(viLines[i], { italic: false, before: 2, after: 1 });
+        addClauseParagraph_(enLines[i], { italic: true, inheritIndent: inheritIndent, before: 0, after: 3 });
+      }
+      return;
+    }
+    viLines.forEach(function(line) {
+      addClauseParagraph_(line, { italic: false, before: 2, after: 2 });
+    });
+    enLines.forEach(function(line) {
+      var enParsed = parseClauseMarker_(line);
+      addClauseParagraph_(line, { italic: true, inheritIndent: enParsed ? 0 : 36, before: 1, after: 2 });
+    });
+  }
+
+  function addTerms(terms, opts) {
+    var cfg = opts || {};
+    (terms || []).forEach(function(term, index) {
+      var titleVi = term.titleVi || term.titleEn || ('ĐIỀU KHOẢN BỔ SUNG ' + (index + 1));
+      var artMatch = /ĐIỀU\s+(\d+)/i.exec(String(titleVi));
+      var artNum = artMatch ? artMatch[1] : '';
+      addParagraph(titleVi, {
+        heading: DocumentApp.ParagraphHeading.HEADING2,
+        bold: true,
+        italic: false,
+        underline: Boolean(cfg.underlineTitle),
+        size: 11,
+        before: 6,
+        after: 1
+      });
+      if (term.titleVi && term.titleEn) {
+        addParagraph(term.titleEn, {
+          bold: true,
+          italic: true,
+          underline: Boolean(cfg.underlineTitle),
+          size: 11,
+          before: 0,
+          after: 3
+        });
+      }
+      addBilingualClauseLines_(term.textVi || '', term.textEn || '', artNum);
+    });
+  }
+
+  function addSignatures(opts) {
+    var cfg = opts || {};
+    var repA = String((record.partyA && record.partyA.representative) || '').toUpperCase();
+    var posA = String((record.partyA && record.partyA.position) || '').toUpperCase();
+    var repB = String((record.partyB && record.partyB.representative) || '').toUpperCase();
+    var posB = String((record.partyB && record.partyB.position) || '').toUpperCase();
+
+    var leftHeader = [{ text: 'ĐẠI DIỆN BÊN A', align: H_ALIGN.CENTER, bold: true, italic: false, size: 10.5, after: 1 }];
+    var rightHeader = [{ text: 'ĐẠI DIỆN BÊN B', align: H_ALIGN.CENTER, bold: true, italic: false, size: 10.5, after: 1 }];
+    if (cfg.showPositionHeader) {
+      leftHeader.push({ text: posA || 'TỔNG ĐIỀU HÀNH', align: H_ALIGN.CENTER, bold: true, italic: false, size: 10.5, after: 1 });
+      rightHeader.push({ text: posB || '........................', align: H_ALIGN.CENTER, bold: true, italic: false, size: 10.5, after: 1 });
+    } else {
+      leftHeader.push({ text: 'FOR AND ON BEHALF OF PARTY A', align: H_ALIGN.CENTER, bold: false, italic: true, size: 10, after: 1 });
+      rightHeader.push({ text: 'FOR AND ON BEHALF OF PARTY B', align: H_ALIGN.CENTER, bold: false, italic: true, size: 10, after: 1 });
+    }
+
+    addRichTable_([
+      [{ text: leftHeader.map(function(l) { return l.text; }).join('\n'), lines: leftHeader }, { text: rightHeader.map(function(l) { return l.text; }).join('\n'), lines: rightHeader }],
+      [{ text: '', after: 18 }, { text: '', after: 18 }],
+      [{ text: '', after: 18 }, { text: '', after: 18 }],
+      [
+        { text: repA || (record.partyA.representative + ' / ' + record.partyA.position), align: H_ALIGN.CENTER, bold: true, size: 10.5, after: 2 },
+        { text: repB || (record.partyB.representative + ' / ' + record.partyB.position), align: H_ALIGN.CENTER, bold: true, size: 10.5, after: 2 }
+      ]
+    ], { borderWidth: 0, colWidths: [241, 241], padding: { top: 3, bottom: 3, left: 4, right: 4 } });
   }
 
   if (payment) {
-    var seller = record.partyA;
-    var buyer = record.partyB;
-    addParagraph(seller.name, DocumentApp.ParagraphHeading.HEADING1);
-    addParagraph([seller.address, seller.taxCode && 'MST ' + seller.taxCode, seller.phone, seller.email, seller.website].filter(Boolean).join(' • '));
-    addParagraph('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', DocumentApp.ParagraphHeading.HEADING1);
-    addParagraph('Độc lập – Tự do – Hạnh phúc');
-    addParagraph('GIẤY ĐỀ NGHỊ THANH TOÁN', DocumentApp.ParagraphHeading.TITLE);
-    addParagraph('Ngày ' + formatDate(payment.date));
-    body.appendTable([['Kính gửi', buyer.name], ['MST', buyer.taxCode || record.taxCode || ''], ['Địa chỉ', buyer.address || '']]);
-    addParagraph('Căn cứ hợp đồng số ' + record.contractNumber + ' ngày ' + formatDate(record.contractDate) + ' giữa ' + seller.name + ' và ' + buyer.name + ', chúng tôi đề nghị Quý công ty thanh toán khoản tiền sau.');
-    body.appendTable([['Số tiền', payment.amount.toLocaleString('vi-VN') + ' VNĐ'], ['Bằng chữ', festiveContractAmountToWords_(payment.amount, 'vi')]]);
-    addParagraph('Đề nghị Quý công ty thanh toán vào tài khoản sau');
-    body.appendTable([['Tên tài khoản', seller.bankAccountHolder || ''], ['Số tài khoản', seller.bankAccountNumber || ''], ['Tên ngân hàng', seller.bankName || ''], ['Nội dung chuyển khoản', payment.note]]);
-    addParagraph('Xin chân thành cảm ơn. Trân trọng!');
-    addParagraph(seller.name);
-    if (seller.nameEn) addParagraph(seller.nameEn);
-    addParagraph([seller.representative, seller.position].filter(Boolean).join(' – '));
-  } else {
-    addParagraph('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', DocumentApp.ParagraphHeading.HEADING1);
-    addParagraph('Độc lập – Tự do – Hạnh phúc');
-    addParagraph('SOCIALIST REPUBLIC OF VIETNAM');
-    addParagraph('Independence – Freedom – Happiness');
-    addParagraph('---oOo---');
+    var seller = record.partyA || {};
+    var buyer = record.partyB || {};
+    var sellerNameUpper = String(seller.name || '').toUpperCase();
+    var buyerNameUpper = String(buyer.name || '').toUpperCase();
+    var logoBlob = null;
+    if (logo) {
+      try { logoBlob = decodePngLogoBlob_(logo); } catch (eLogo) { logoBlob = null; }
+    }
 
-    if (appendix) {
-      var revisedAmount = Number(appendix.revisedAmount) || 0;
-      addParagraph('PHỤ LỤC HỢP ĐỒNG / CONTRACT ANNEX', DocumentApp.ParagraphHeading.TITLE);
-      addParagraph('Số / No: ' + appendix.appendixNumber);
-      addParagraph('Phụ lục Hợp đồng này được căn cứ theo Hợp đồng số ' + record.contractNumber + ' giữa ' + record.partyA.name + ' và ' + record.partyB.name + '.');
-      addParagraph('This Annex is based on Agreement No. ' + record.contractNumber + ' between ' + record.partyA.name + ' and ' + record.partyB.name + '.');
-      addParagraph('Bản phụ lục hợp đồng này được lập vào ngày ' + formatDate(appendix.appendixDate) + ' theo nhu cầu của hai bên.');
-      addParagraph('This Annex is made on ' + formatDate(appendix.appendixDate) + ' and entered into by and between the Parties.');
-      addParties();
-      addParagraph('Hai bên đã thống nhất bổ sung những điều khoản sau:');
-      addParagraph('Both Parties have agreed as follows:');
-      addParagraph('ĐIỀU 1: THAY ĐỔI MỘT PHẦN TRONG “NỘI DUNG HỢP ĐỒNG”', DocumentApp.ParagraphHeading.HEADING2);
-      addParagraph('ARTICLE 1: CHANGING A PART IN THE CONTENT OF “SCOPE OF THE AGREEMENT”');
-      addParagraph('Bên B đồng ý điều chỉnh tổng giá trị hợp đồng do Bên A cung cấp sản phẩm theo bảng giá chi tiết đính kèm và đã được hai bên thống nhất với tổng giá trị là: ' + revisedAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(revisedAmount, 'vi') + '), đã bao gồm thuế GTGT.');
-      addParagraph('Party B agrees to adjust the total value of products supplied by Party A based on the attached detailed quotation agreed by both Parties, to a total of ' + revisedAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(revisedAmount, 'en') + '), including VAT.');
-      addTerms(appendix.terms);
-      addParagraph('ĐIỀU 2: HIỆU LỰC CỦA PHỤ LỤC HỢP ĐỒNG', DocumentApp.ParagraphHeading.HEADING2);
-      addParagraph('ARTICLE 2: VALIDITY OF THE CONTRACT ANNEX');
-      addParagraph('Phụ lục này có hiệu lực kể từ ngày ký. Những nội dung khác của Hợp đồng số ' + record.contractNumber + ' giữ nguyên không thay đổi. Phụ lục này là một phần không tách rời của Hợp đồng nêu trên.');
-      addParagraph('This Annex is valid from the date of signing. All other terms of Agreement No. ' + record.contractNumber + ' remain unchanged. This Annex is an integral part of that Agreement.');
-      addParagraph('Phụ lục này được lập thành 02 (hai) bản, mỗi bên giữ 01 (một) bản có giá trị ngang nhau.');
-      addParagraph('This Annex is made in 02 (two) identical copies, each Party retaining 01 (one) copy of equal validity.');
-    } else {
-      addParagraph(record.contractTitle || 'HỢP ĐỒNG MUA BÁN / SALE AND PURCHASE AGREEMENT', DocumentApp.ParagraphHeading.TITLE);
-      addParagraph('Số / No: ' + record.contractNumber);
-      if (record.validUntil) addParagraph('Hiệu lực đến / Valid until: ' + formatDate(record.validUntil));
-      if (record.sourceOrderNumber) addParagraph('Đơn hàng / Order: ' + record.sourceOrderNumber);
-      if (record.festiveWarehouse) addParagraph('Kho / Warehouse: ' + record.festiveWarehouse);
-      if (record.contractStatus) addParagraph('Trạng thái / Status: ' + record.contractStatus);
-      addParagraph('Hợp đồng này được lập vào ngày ' + formatDate(record.contractDate) + ' bởi và giữa:');
-      addParagraph('This Sale and Purchase Agreement is made on ' + formatDate(record.contractDate) + ' by and between:');
-      addParties();
-      addAgreementPreamble();
-      addParagraph('ĐIỀU 1: NỘI DUNG HỢP ĐỒNG', DocumentApp.ParagraphHeading.HEADING2);
-      addParagraph('ARTICLE 1: SCOPE OF THE AGREEMENT');
-      addParagraph('Bên A đồng ý cung cấp cho Bên B các mặt hàng quà tặng và sản phẩm theo bảng chào giá chi tiết đính kèm đã được hai bên thống nhất với tổng giá trị đã bao gồm thuế GTGT là: ' + record.contractAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.contractAmount, 'vi') + ').');
-      addParagraph('Party A agrees to supply Party B with gift sets and goods detailed in the attached quotation agreed by both Parties. The total value, including VAT, is ' + record.contractAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.contractAmount, 'en') + ').');
-      addParagraph('Bên A đảm bảo giao hàng hóa đúng theo đơn đặt hàng. Bên B có trách nhiệm ghi rõ các yêu cầu về xuất xứ, nguồn gốc, chất lượng, nhãn hàng và đóng gói trong đơn đặt hàng.');
-      addParagraph('Party A shall deliver the Goods in compliance with the Purchase Orders. Party B shall clearly specify any requirements for origin, quality, quantity, brand and packaging in the Purchase Order.');
-      addParagraph('Trong trường hợp một số mặt hàng chưa có hoặc hết hàng, Bên A có thể đề xuất mặt hàng thay thế có giá trị tương đương hoặc cao hơn và thông báo chính thức bằng văn bản cho Bên B.');
-      addParagraph('If any Goods are unavailable or out of stock, Party A may propose replacements of equal or greater value and shall notify Party B in writing.');
-      addParagraph('ĐIỀU 2: GIÁ CẢ VÀ PHƯƠNG THỨC THANH TOÁN', DocumentApp.ParagraphHeading.HEADING2);
-      addParagraph('ARTICLE 2: PRICE AND PAYMENT');
-      addParagraph('Giá cả hàng hóa dựa theo danh mục trong bảng chào giá chi tiết đính kèm đã được Các Bên thống nhất.');
-      addParagraph('Prices of the Goods are based on the detailed quotation attached and agreed by both Parties.');
-      addParagraph('Bên B thanh toán ' + record.advancePercent + '% giá trị Hợp đồng là ' + record.advanceAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.advanceAmount, 'vi') + ') ngay sau khi ký Hợp đồng bằng tiền mặt hoặc chuyển khoản cho Bên A. Số tiền còn lại là ' + record.balanceAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.balanceAmount, 'vi') + '), được thanh toán trong vòng ' + (record.termDays || '7') + ' ngày kể từ ngày nhận đủ hàng hóa và hóa đơn VAT.');
-      addParagraph('Party B shall pay ' + record.advancePercent + '% of the Agreement value, being ' + record.advanceAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.advanceAmount, 'en') + '), immediately after signing by cash or bank transfer to Party A. The remaining balance is ' + record.balanceAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.balanceAmount, 'en') + '), payable within ' + (record.termDays || '7') + ' days after receipt of all Goods and the VAT invoice.');
-      addParagraph('Đồng tiền thanh toán là Đồng Việt Nam.');
-      addParagraph('All payments shall be made in Vietnamese dong.');
-      if (record.sourceOrderNumber && record.orderGrossAmount != null) {
-        addParagraph('Giá trị trước chiết khấu / Gross amount: ' + Number(record.orderGrossAmount).toLocaleString('vi-VN') + ' VNĐ');
-        addParagraph('Chiết khấu / Discount: ' + Number(record.orderDiscountAmount || 0).toLocaleString('vi-VN') + ' VNĐ');
+    var headerCompanyLines = [
+      { text: sellerNameUpper, bold: true, size: 10, after: 1 }
+    ];
+    if (seller.address) {
+      headerCompanyLines.push({ text: seller.address, bold: true, italic: true, size: 9.5, after: 1 });
+    }
+    var mottoLines = [
+      { text: 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', align: H_ALIGN.CENTER, bold: true, size: 10, after: 1 },
+      { text: 'Độc lập - Tự do - Hạnh phúc', align: H_ALIGN.CENTER, bold: true, size: 10, after: 1 }
+    ];
+
+    if (logoBlob) {
+      var hdrTable = addRichTable_([
+        [
+          { text: '', after: 0 },
+          { text: headerCompanyLines.map(function(l) { return l.text; }).join('\n'), lines: headerCompanyLines },
+          { text: mottoLines.map(function(l) { return l.text; }).join('\n'), lines: mottoLines }
+        ]
+      ], { borderWidth: 0, colWidths: [58, 224, 200], padding: { top: 2, bottom: 2, left: 2, right: 2 } });
+      if (hdrTable && typeof hdrTable.getRow === 'function') {
+        var logoCell = hdrTable.getRow(0).getCell(0);
+        if (logoCell && typeof logoCell.appendImage === 'function') {
+          if (typeof logoCell.clear === 'function') logoCell.clear();
+          var cImg = logoCell.appendImage(logoBlob);
+          var cScale = Math.min(1, 52 / cImg.getWidth(), 52 / cImg.getHeight());
+          cImg.setWidth(Math.max(1, Math.round(cImg.getWidth() * cScale))).setHeight(Math.max(1, Math.round(cImg.getHeight() * cScale)));
+        } else {
+          var bImg = body.appendImage(logoBlob);
+          var bScale = Math.min(1, 120 / bImg.getWidth(), 56 / bImg.getHeight());
+          bImg.setWidth(Math.max(1, Math.round(bImg.getWidth() * bScale))).setHeight(Math.max(1, Math.round(bImg.getHeight() * bScale)));
+        }
       }
-      if (record.paymentNotes) addParagraph(record.paymentNotes);
+    } else {
+      addRichTable_([
+        [
+          { text: headerCompanyLines.map(function(l) { return l.text; }).join('\n'), lines: headerCompanyLines },
+          { text: mottoLines.map(function(l) { return l.text; }).join('\n'), lines: mottoLines }
+        ]
+      ], { borderWidth: 0, colWidths: [272, 210], padding: { top: 2, bottom: 2, left: 2, right: 2 } });
+    }
+
+    addParagraph('GIẤY ĐỀ NGHỊ THANH TOÁN', {
+      heading: DocumentApp.ParagraphHeading.TITLE,
+      align: H_ALIGN.CENTER,
+      bold: true,
+      size: 16,
+      before: 14,
+      after: 12
+    });
+
+    addRichTable_([
+      [{ text: 'Kính gửi', size: 11, after: 2 }, { text: ':', size: 11, after: 2 }, { text: buyerNameUpper, size: 11, after: 2 }],
+      [{ text: 'MST', size: 11, after: 2 }, { text: ':', size: 11, after: 2 }, { text: buyer.taxCode || record.taxCode || '', size: 11, after: 2 }],
+      [{ text: 'Địa chỉ', size: 11, after: 2 }, { text: ':', size: 11, after: 2 }, { text: buyer.address || record.address || '', size: 11, after: 2 }]
+    ], { borderWidth: 0, colWidths: [72, 12, 398], padding: { top: 2, bottom: 2, left: 2, right: 2 } });
+
+    addParagraph(
+      'Căn cứ vào đơn đặt hàng / hợp đồng số ' + record.contractNumber + ' được lập ' + formatDateViLong_(record.contractDate) +
+      ' giữa ' + buyerNameUpper + ' và ' + sellerNameUpper + ' về việc cung cấp ' + (payment.goodsDesc || 'mặt hàng quà tặng / rượu') +
+      '. Chúng tôi đã hoàn tất việc chuẩn bị bàn giao hàng hóa theo đúng số lượng, chất lượng và chủng loại được quy định trong đơn đặt hàng.',
+      { align: H_ALIGN.JUSTIFY, size: 11, before: 8, after: 6 }
+    );
+    addParagraph(
+      'Để đảm bảo tiến độ thực hiện các cam kết giữa hai bên, ' + (seller.name || 'Công ty chúng tôi') +
+      ' đề nghị Quý Công ty thanh toán tiền cho đơn hàng / hợp đồng trên:',
+      { align: H_ALIGN.JUSTIFY, size: 11, before: 0, after: 8 }
+    );
+
+    addRichTable_([
+      [
+        { text: 'Số Tiền', bold: true, size: 11.5, after: 3 },
+        { text: ':', bold: true, size: 11.5, after: 3 },
+        { text: payment.amount.toLocaleString('vi-VN') + ' VNĐ', bold: true, size: 11.5, after: 3 }
+      ],
+      [
+        { text: 'Bằng chữ', bold: true, size: 11, after: 2 },
+        { text: ':', bold: true, size: 11, after: 2 },
+        { text: festiveContractAmountToWords_(payment.amount, 'vi'), bold: true, size: 11, after: 2 }
+      ]
+    ], { borderWidth: 1, borderColor: '#000000', boxOnly: true, colWidths: [88, 12, 382], padding: { top: 5, bottom: 5, left: 8, right: 8 } });
+
+    addParagraph('Đề nghị Quý công ty thanh toán vào tài khoản sau :', { size: 11, before: 10, after: 6 });
+
+    addRichTable_([
+      [{ text: 'Tên Tài Khoản', size: 11, after: 2 }, { text: ':', size: 11, after: 2 }, { text: seller.bankAccountHolder || seller.name || '', size: 11, after: 2 }],
+      [{ text: 'Số Tài Khoản (VND)', size: 11, after: 2 }, { text: ':', size: 11, after: 2 }, { text: seller.bankAccountNumber || '', size: 11, after: 2 }],
+      [{ text: 'Tên Ngân Hàng', size: 11, after: 2 }, { text: ':', size: 11, after: 2 }, { text: seller.bankName || '', size: 11, after: 2 }],
+      [{ text: 'Nội dung chuyển khoản', size: 11, after: 2 }, { text: ':', size: 11, after: 2 }, { text: payment.note || '', size: 11, after: 2 }]
+    ], { borderWidth: 0, colWidths: [148, 12, 322], padding: { top: 2, bottom: 2, left: 16, right: 2 } });
+
+    addParagraph('Rất mong tiếp tục nhận được sự hợp tác và hỗ trợ của Quý Công Ty.', { size: 11, indentFirstLine: 22, before: 4, after: 2 });
+    addParagraph('Xin chân thành cảm ơn.', { size: 11, before: 0, after: 2 });
+    addParagraph('Trân trọng!', { size: 11, before: 0, after: 10 });
+
+    var sigRightTop = [{ text: sellerNameUpper, align: H_ALIGN.CENTER, bold: true, size: 11, after: 1 }];
+    if (seller.nameEn) sigRightTop.push({ text: String(seller.nameEn).toUpperCase(), align: H_ALIGN.CENTER, bold: true, italic: true, size: 10.5, after: 2 });
+    addRichTable_([
+      [{ text: '', after: 2 }, { text: sigRightTop.map(function(l) { return l.text; }).join('\n'), lines: sigRightTop }],
+      [{ text: '', after: 20 }, { text: '', after: 20 }],
+      [{ text: '', after: 20 }, { text: '', after: 20 }],
+      [{ text: '', after: 2 }, { text: String(seller.representative || '').toUpperCase(), align: H_ALIGN.CENTER, bold: true, size: 11, after: 2 }]
+    ], { borderWidth: 0, colWidths: [215, 267], padding: { top: 2, bottom: 2, left: 2, right: 2 } });
+
+  } else if (liquidation) {
+    addBilingualMotto_();
+    addParagraph('BIÊN BẢN NGHIỆM THU VÀ THANH LÝ', {
+      heading: DocumentApp.ParagraphHeading.TITLE,
+      align: H_ALIGN.CENTER,
+      bold: true,
+      italic: false,
+      size: 13.5,
+      before: 4,
+      after: 2
+    });
+    addParagraph('MINUTES OF ACCEPTANCE AND SALE CONTRACT LIQUIDATION', {
+      align: H_ALIGN.CENTER,
+      bold: true,
+      italic: true,
+      size: 11,
+      before: 0,
+      after: 8
+    });
+
+    addEmphasizedParagraph_('Căn cứ hợp đồng số ' + record.contractNumber + ' ký ' + formatDateViLong_(record.contractDate), { size: 10.5, before: 2, after: 0, extraBoldTerms: [record.contractNumber] });
+    addEmphasizedParagraph_('Pursuant to Agreement No. ' + record.contractNumber + ' signed on ' + formatDateEnLong_(record.contractDate), { bold: false, italic: true, size: 10.5, before: 0, after: 2, extraBoldTerms: [record.contractNumber] });
+    addParagraph('Hôm nay, ' + formatDateViLong_(liquidation.date) + ', Chúng tôi gồm:', { size: 10.5, before: 2, after: 0 });
+    addParagraph('This liquidation is made on ' + formatDateEnLong_(liquidation.date) + ' by and between:', { bold: false, italic: true, size: 10.5, before: 0, after: 6 });
+
+    var liqPartyA = record.partyA || {};
+    var liqPartyB = record.partyB || {};
+    addColonPartyTable_('BÊN A', 'PARTY A', {
+      name: liqPartyA.name,
+      address: liqPartyA.address,
+      taxCode: liqPartyA.taxCode,
+      representative: liqPartyA.representative,
+      position: liqPartyA.position,
+      bankAccountNumber: liqPartyA.bankAccountNumber,
+      bankName: liqPartyA.bankName
+    }, '', { taxLabelVi: 'MST', taxLabelEn: 'Tax Code', posLabelVi: 'Chức vụ', posLabelEn: 'Title' });
+
+    addColonPartyTable_('BÊN B', 'PARTY B', {
+      name: liqPartyB.name,
+      address: liqPartyB.address,
+      taxCode: liqPartyB.taxCode || record.taxCode,
+      representative: liqPartyB.representative,
+      position: liqPartyB.position
+    }, record.taxCode, { taxLabelVi: 'MST', taxLabelEn: 'Tax Code', taxSep: ' (', taxSuffix: ')', posLabelVi: 'Chức vụ', posLabelEn: 'Title' });
+
+    addParagraph('Hai bên cùng nhau thống nhất lập biên bản thanh lý hợp đồng với các nội dung như sau:', { size: 10.5, before: 4, after: 0 });
+    addParagraph('We are coming to an agreement to liquidate the contract dated according to:', { bold: false, italic: true, size: 10.5, before: 0, after: 6 });
+
+    addParagraph('ĐIỀU 1. NỘI DUNG CÔNG VIỆC', { heading: DocumentApp.ParagraphHeading.HEADING2, bold: true, italic: false, size: 11, before: 4, after: 1 });
+    addParagraph('Article 1: Scope of works', { bold: true, italic: true, size: 10.5, before: 0, after: 3 });
+    addParagraph('Bên A thực hiện theo yêu cầu của Bên B cung cấp các mặt hàng quà tặng theo Hợp đồng số ' + record.contractNumber + '.', { size: 10.5, before: 0, after: 1 });
+    addParagraph('Party A supplies Hamper / gift sets at the request of Party B under Agreement No. ' + record.contractNumber + '.', { bold: false, italic: true, size: 10.5, before: 0, after: 6 });
+
+    addParagraph('ĐIỀU 2. THANH LÝ HỢP ĐỒNG NHƯ BẢNG KÊ ĐÍNH KÈM', { heading: DocumentApp.ParagraphHeading.HEADING2, bold: true, italic: false, size: 11, before: 4, after: 1 });
+    addParagraph('Article 2: Liquidation as attached list', { bold: true, italic: true, size: 10.5, before: 0, after: 4 });
+
+    var liqR1 = bilingualRuns_('Giá trị hợp đồng', 'Amount on contract', { sep: ' (', suffix: ')' });
+    var liqR2 = bilingualRuns_('Tổng giá trị đơn hàng đã giao', 'Total Amount delivery', { sep: ' (', suffix: ')' });
+    var liqR3 = bilingualRuns_('Tổng giá trị thanh lý', 'Total amount', { sep: ' (', suffix: ')' });
+    var liqR4 = bilingualRuns_('Bên B đã thanh toán', 'Party B paid', { sep: ' (', suffix: ')' });
+    var liqR5 = bilingualRuns_('Giá trị hợp đồng còn lại', 'The remaining', { viBold: true, enBold: true, sep: ' (', suffix: ')', suffixBold: true });
+    addRichTable_([
+      [{ text: liqR1.text, runs: liqR1.runs, size: 10.5, after: 2 }, { text: ':', size: 10.5, after: 2 }, { text: Number(record.contractAmount || 0).toLocaleString('en-US') + ' VND', size: 10.5, after: 2 }],
+      [{ text: liqR2.text, runs: liqR2.runs, size: 10.5, after: 2 }, { text: ':', size: 10.5, after: 2 }, { text: Number(liquidation.deliveredAmount || 0).toLocaleString('en-US') + ' VND', size: 10.5, after: 2 }],
+      [{ text: liqR3.text, runs: liqR3.runs, size: 10.5, after: 2 }, { text: ':', size: 10.5, after: 2 }, { text: Number(liquidation.liquidationAmount || 0).toLocaleString('en-US') + ' VND', size: 10.5, after: 2 }],
+      [{ text: liqR4.text, runs: liqR4.runs, size: 10.5, after: 2 }, { text: ':', size: 10.5, after: 2 }, { text: Number(liquidation.paidAmount || 0).toLocaleString('en-US') + ' VND', size: 10.5, after: 2 }],
+      [{ text: liqR5.text, runs: liqR5.runs, size: 10.5, after: 2 }, { text: ':', bold: true, size: 10.5, after: 2 }, { text: Number(liquidation.remainingAmount || 0).toLocaleString('en-US') + ' VND', bold: true, size: 10.5, after: 2 }]
+    ], { borderWidth: 0, colWidths: [256, 12, 214], padding: { top: 2, bottom: 2, left: 2, right: 2 } });
+
+    addParagraph('ĐIỀU 3. ĐIỀU KHOẢN CHUNG:', { heading: DocumentApp.ParagraphHeading.HEADING2, bold: true, italic: false, size: 11, before: 8, after: 1 });
+    addParagraph('Article 3: General conditions', { bold: true, italic: true, size: 10.5, before: 0, after: 4 });
+    addBilingualClauseLines_(
+      '- Sau khi ký biên bản thanh lý này hợp đồng hai bên sẽ tự động chấm dứt.\n' +
+      '- Hợp đồng xem như đã được thanh lý, hai bên không có gì khiếu nại lẫn nhau.\n' +
+      '- Thanh lý hợp đồng này có hiệu lực kể từ ngày ký và được lập thành hai (02) bản song ngữ Tiếng Việt và Tiếng Anh, mỗi bên giữ một (01) bản và có giá trị pháp lý như nhau. Trong trường hợp có sự khác biệt giữa hai ngôn ngữ, chúng tôi đồng ý rằng bản Tiếng Việt sẽ chiếm ưu thế hơn.',
+      'After signing this liquidation minutes, the contract of both parties will automatically terminate.\n' +
+      'After the date when all payments settled, this Liquidation of contract shall be terminated. All complaints are invalid.\n' +
+      'This Liquidation is made in two (02) in bilingual English and Vietnamese. Each Party keeps one (01) the original copy of the Contract and shall come into force from signing date. In case there are different in understanding of languages, we agree to accept that Vietnamese versions should take prevail.'
+    );
+    addParagraph('', { after: 8 });
+    addSignatures({ showPositionHeader: true });
+
+  } else {
+    if (appendix) {
+      addBilingualMotto_();
+      var revisedAmount = Number(appendix.revisedAmount) || 0;
+      var annexNoRuns = bilingualRuns_('Số', 'No', { suffix: ': ' + appendix.appendixNumber, suffixBold: true });
+      addParagraph('PHỤ LỤC HỢP ĐỒNG', { heading: DocumentApp.ParagraphHeading.TITLE, align: H_ALIGN.CENTER, bold: true, italic: false, size: 13.5, before: 4, after: 1 });
+      addParagraph('CONTRACT ANNEX', { align: H_ALIGN.CENTER, bold: true, italic: true, size: 12, before: 0, after: 2 });
+      addParagraph(annexNoRuns.text, { align: H_ALIGN.CENTER, runs: annexNoRuns.runs, size: 10.5, before: 0, after: 6 });
+
+      addEmphasizedParagraph_('Phụ lục Hợp đồng này được căn cứ theo Hợp đồng số ' + record.contractNumber + ' giữa ' + record.partyA.name + ' và ' + record.partyB.name + '.', { align: H_ALIGN.JUSTIFY, size: 10.5, before: 2, after: 0, extraBoldTerms: [record.contractNumber, record.partyA.name, record.partyB.name] });
+      addEmphasizedParagraph_('This Annex is based on Agreement No. ' + record.contractNumber + ' between ' + (record.partyA.nameEn || record.partyA.name) + ' and ' + (record.partyB.nameEn || record.partyB.name) + '.', { align: H_ALIGN.JUSTIFY, bold: false, italic: true, size: 10.5, before: 0, after: 3, extraBoldTerms: [record.contractNumber, record.partyA.nameEn || record.partyA.name, record.partyB.nameEn || record.partyB.name] });
+      addParagraph('Bản phụ lục hợp đồng này được lập vào ' + formatDateViLong_(appendix.appendixDate) + ', theo nhu cầu của 2 bên:', { size: 10.5, before: 2, after: 0 });
+      addParagraph('This Annex is made on ' + formatDateEnLong_(appendix.appendixDate) + ', and entered into by and between:', { bold: false, italic: true, size: 10.5, before: 0, after: 6 });
+
+      addParties({ taxLabelVi: 'MST', taxLabelEn: 'VAT Code', italicPosition: false });
+      addParagraph('Hai bên đã thống nhất bổ sung những điều khoản sau:', { size: 10.5, before: 2, after: 0 });
+      addParagraph('Both parties have agreed as follows:', { bold: false, italic: true, size: 10.5, before: 0, after: 6 });
+
+      addParagraph('ĐIỀU 1: THAY ĐỔI MỘT PHẦN TRONG “NỘI DUNG HỢP ĐỒNG”', { heading: DocumentApp.ParagraphHeading.HEADING2, bold: true, italic: false, underline: true, size: 11, before: 4, after: 1 });
+      addParagraph('ARTICLE 1: CHANGING A PART IN THE CONTENT OF “SCOPE OF THE AGREEMENT”', { bold: true, italic: true, underline: true, size: 11, before: 0, after: 4 });
+      addClauseParagraph_('1.1 Bên B đồng ý điều chỉnh tổng giá trị hợp đồng do bên A cung cấp sản phẩm theo bảng giá chi tiết đính kèm và đã được hai bên thống nhất với tổng giá trị số tiền là: ' + revisedAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(revisedAmount, 'vi') + ') đã bao gồm thuế GTGT.', { italic: false, before: 2, after: 1 });
+      addClauseParagraph_('Party B agrees to adjust total value of purchased products provided by Party A, based on attached document detail and mutually agreed upon by both parties with total value of ' + revisedAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(revisedAmount, 'en') + ') including VAT.', { italic: true, inheritIndent: 36, before: 0, after: 4 });
+
+      addTerms(appendix.terms, { underlineTitle: true });
+
+      addClauseParagraph_('1.2 Những điều kiện khác không đổi dựa trên hợp đồng số ' + record.contractNumber + ' giữa ' + record.partyA.name + ' và ' + record.partyB.name + '.', { italic: false, before: 2, after: 1, extraBoldTerms: [record.contractNumber, record.partyA.name, record.partyB.name] });
+      addClauseParagraph_('Other terms and conditions remain unchanged based on official contract No. ' + record.contractNumber + ' between ' + (record.partyA.nameEn || record.partyA.name) + ' and ' + (record.partyB.nameEn || record.partyB.name) + '.', { italic: true, inheritIndent: 36, before: 0, after: 6, extraBoldTerms: [record.contractNumber, record.partyA.nameEn || record.partyA.name, record.partyB.nameEn || record.partyB.name] });
+
+      addParagraph('ĐIỀU 2: HIỆU LỰC CỦA PHỤ LỤC HỢP ĐỒNG', { heading: DocumentApp.ParagraphHeading.HEADING2, bold: true, italic: false, underline: true, size: 11, before: 4, after: 1 });
+      addParagraph('ARTICLE 2: VALIDITY OF THE CONTRACT ANNEX', { bold: true, italic: true, underline: true, size: 11, before: 0, after: 4 });
+      addBilingualClauseLines_(
+        '2.1 Bản Phụ Lục Hợp Đồng này có hiệu lực kể từ ngày kí. Những nội dung khác của Hợp Đồng số ' + record.contractNumber + ' giữ nguyên không thay đổi. Phụ Lục Hợp Đồng này là một phần không tách rời của Hợp Đồng nêu trên.\n' +
+        '2.2 Bản phụ lục hợp đồng này được lập thành 02 (hai) bản, mỗi bên giữ 01 (một) bản có giá trị ngang nhau.',
+        '2.1 This Contract Annex valid from the date of signing. Other contents of the contract No. ' + record.contractNumber + ' remain unchanged. This Annex is an integral part of this Agreement.\n' +
+        '2.2 This Annex is made into 02 (two) identical copies, each party keep 01 (one) copies that have the same value.'
+      );
+      addParagraph('', { after: 8 });
+      addSignatures();
+    } else {
+      var rawTitle = String(record.contractTitle || '').trim();
+      var isDefaultTitle = !rawTitle || /HỢP ĐỒNG MUA BÁN\s*\/\s*SALE AND PURCHASE AGREEMENT/i.test(rawTitle);
+      if (isDefaultTitle) {
+        addParagraph('HỢP ĐỒNG MUA BÁN', { heading: DocumentApp.ParagraphHeading.TITLE, align: H_ALIGN.CENTER, bold: true, italic: false, size: 13.5, before: 2, after: 1 });
+        addParagraph('SALE AND PURCHASE AGREEMENT', { align: H_ALIGN.CENTER, bold: true, italic: true, size: 12.5, before: 0, after: 2 });
+      } else {
+        addParagraph(rawTitle, { heading: DocumentApp.ParagraphHeading.TITLE, align: H_ALIGN.CENTER, bold: true, italic: false, size: 13.5, before: 2, after: 2 });
+      }
+      var contractNoRuns = bilingualRuns_('Số', 'No', { sep: '/', suffix: ' : ' + record.contractNumber, suffixBold: true });
+      addParagraph(contractNoRuns.text, { align: H_ALIGN.CENTER, runs: contractNoRuns.runs, size: 11, before: 0, after: 8 });
+
+      addParagraph('Hợp đồng mua bán (“Hợp đồng”) này được lập vào ' + formatDateViLong_(record.contractDate) + ' và bởi:', { bold: false, italic: false, size: 10.5, before: 2, after: 0 });
+      addParagraph('This sale and purchase Agreement (“Agreement”) is made on ' + formatDateEnLong_(record.contractDate) + ' by and between:', { bold: false, italic: true, size: 10.5, before: 0, after: 6 });
+
+      addParties({ italicPosition: false });
+      addAgreementPreamble();
+
+      addParagraph('ĐIỀU 1: NỘI DUNG HỢP ĐỒNG', { heading: DocumentApp.ParagraphHeading.HEADING2, bold: true, italic: false, size: 11, before: 6, after: 1 });
+      addParagraph('ARTICLE 1: SCOPE OF THE AGREEMENT', { bold: true, italic: true, size: 11, before: 0, after: 4 });
+      addBilingualClauseLines_(
+        '1.1 Bên A đồng ý cung cấp cho Bên B các mặt hàng quà tặng và các sản phẩm theo bảng chào giá chi tiết đính kèm đã được hai bên thống nhất với tổng giá trị đã bao gồm thuế GTGT là: ' + record.contractAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.contractAmount, 'vi') + ').\n' +
+        '1.3 Bên A đảm bảo giao hàng hóa đúng theo đơn đặt hàng như trong bảng báo giá. Bên B có trách nhiệm ghi rõ các yêu cầu của mình về đơn đặt hàng (Ví dụ: xuất xứ, nguồn gốc, chất lượng, nhãn hàng, hạn sử dụng từ 6 tháng...).\n' +
+        '1.4 Trong trường hợp do nhu cầu thị trường quá cao, một số mặt hàng có thể sẽ chưa có hàng hoặc hết hàng. Khi đó các mặt hàng không có sẽ được thay thế bằng các mặt hàng khác có giá trị tương đương hoặc cao hơn và việc này sẽ được Bên A thông báo chính thức bằng văn bản cho Bên B.',
+        '1.2 Party A agrees to supply Party B/ Gift Sets/ Goods with details as follows attachments. Total value of ' + record.contractAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.contractAmount, 'en') + ') including VAT.\n' +
+        'As such, Party A must deliver the goods in compliance with the Purchase Orders. Party B responsible for any particular requirements of the Purchaser should, therefore, be clearly specified in the Purchase Order. (Ex: origin, quality, quantity, brand, packaging, exp date for 6 month.).\n' +
+        'Due to high demand, some of the contents of goods may not be/ no longer available; should this happen party A will be happy to suggest a replacement of the Goods to an equal / greater value that suit Party B’s order and this will be informed by an official letter.'
+      );
+
+      addParagraph('ĐIỀU 2: GIÁ CẢ VÀ PHƯƠNG THỨC THANH TOÁN', { heading: DocumentApp.ParagraphHeading.HEADING2, bold: true, italic: false, size: 11, before: 6, after: 1 });
+      addParagraph('ARTICLE 2: PRICE & PAYMENT', { bold: true, italic: true, size: 11, before: 0, after: 4 });
+      addBilingualClauseLines_(
+        '2.1 Giá cả hàng hóa dựa theo danh mục trong bảng chào giá chi tiết đính kèm đã được Các Bên thống nhất.\n' +
+        '2.2 Bên B sẽ thanh toán ' + record.advancePercent + '% giá trị Hợp đồng số tiền là: ' + record.advanceAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.advanceAmount, 'vi') + ') ngay sau khi ký hợp đồng bằng tiền mặt hoặc chuyển khoản cho Bên A. Số tiền còn lại ' + record.balanceAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.balanceAmount, 'vi') + ') Bên B sẽ thanh toán cho Bên A trong vòng ' + (record.termDays || '7') + ' ngày kể từ ngày nhận được đầy đủ hàng hoá và hoá đơn VAT.\n' +
+        '2.3 Đồng tiền thanh toán là tiền đồng Việt Nam.',
+        'Prices of goods are discussed by both Parties in the quotation attached.\n' +
+        'Party B will pay ' + record.advancePercent + '% of the Agreement value is: ' + record.advanceAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.advanceAmount, 'en') + ') immediately after signing the Agreement in cash or bank transfer to Party A. The remaining of ' + (100 - Number(record.advancePercent || 0)) + '% is ' + record.balanceAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.balanceAmount, 'en') + ') Party B will pay to Party A within ' + (record.termDays || '7') + ' days since receiving full of goods and the VAT invoice.\n' +
+        'All the payment shall be done in Vietnam dong.'
+      );
+
+      if (record.sourceOrderNumber && record.orderGrossAmount != null) {
+        var grossRuns = bilingualRuns_('Giá trị trước chiết khấu', 'Gross amount', { suffix: ': ' + Number(record.orderGrossAmount).toLocaleString('vi-VN') + ' VNĐ', suffixBold: true });
+        var discRuns = bilingualRuns_('Chiết khấu', 'Discount', { suffix: ': ' + Number(record.orderDiscountAmount || 0).toLocaleString('vi-VN') + ' VNĐ', suffixBold: true });
+        addParagraph(grossRuns.text, { runs: grossRuns.runs, size: 10.5, before: 2, after: 0 });
+        addParagraph(discRuns.text, { runs: discRuns.runs, size: 10.5, before: 0, after: 2 });
+      }
+      if (record.paymentNotes) {
+        addParagraph(record.paymentNotes, { size: 10.5, before: 2, after: 3 });
+      }
+
       var terms = record.terms || [];
       if (record.templateVersion === 'hamper-2026') {
         addTerms(terms);
       } else {
         addTerms(terms.slice(0, Math.min(4, terms.length)));
-        addParagraph('ĐIỀU 7: PHẠT VI PHẠM VÀ BỒI THƯỜNG THIỆT HẠI', DocumentApp.ParagraphHeading.HEADING2);
-        addParagraph('ARTICLE 7: PENALTIES AND INDEMNIFICATION');
-        addParagraph('7.1 Các Bên cam kết thực hiện đúng các điều khoản trong Hợp đồng này. Bên vi phạm bất kỳ quy định nào của Hợp đồng sẽ bị phạt ' + record.penaltyPercent + '% (hoặc mức phạt cao nhất khác theo quy định của pháp luật Việt Nam tại từng thời điểm) trên giá trị phần nghĩa vụ Hợp đồng bị vi phạm và có trách nhiệm bồi thường toàn bộ thiệt hại, tổn thất (nếu có) cho Bên còn lại.');
-        addParagraph('7.1 The Parties undertake to comply with this Agreement. A Party that violates any provision shall pay a penalty of ' + record.penaltyPercent + '% (or another maximum penalty permitted by Vietnamese law from time to time) of the value of the breached obligation and compensate the other Party for all damages and losses (if any).');
-        addParagraph('7.2 Các Bên phải bồi hoàn và giữ cho Bên kia, các công ty con và bên liên kết của Bên kia không chịu thiệt hại bởi các chi phí, phí tổn, tiền phạt, tổn thất, thiệt hại và khoản nợ phát sinh từ khiếu nại, yêu cầu thanh toán hoặc vụ kiện liên quan đến thông tin không chính xác, không đầy đủ, bất hợp pháp hoặc Hợp đồng này.');
-        addParagraph('7.2 Each Party shall indemnify and hold the other Party, its subsidiaries and affiliates harmless from costs, expenses, fines, penalties, losses, damages and liabilities arising from claims, demands or actions resulting from inaccurate, incomplete or illegal information or otherwise relating to this Agreement.');
+        addParagraph('ĐIỀU 7: PHẠT VI PHẠM VÀ BỒI THƯỜNG THIỆT HẠI', { heading: DocumentApp.ParagraphHeading.HEADING2, bold: true, italic: false, size: 11, before: 6, after: 1 });
+        addParagraph('ARTICLE 7: PENALTIES AND INDEMNIFICATION', { bold: true, italic: true, size: 11, before: 0, after: 4 });
+        addBilingualClauseLines_(
+          '7.1 Các Bên cam kết thực hiện đúng các điều khoản trong Hợp đồng này. Bên vi phạm bất kỳ quy định nào của Hợp đồng sẽ bị phạt ' + record.penaltyPercent + '% (hoặc mức phạt cao nhất khác theo quy định của pháp luật Việt Nam tại từng thời điểm) trên giá trị phần nghĩa vụ Hợp đồng bị vi phạm và có trách nhiệm bồi thường toàn bộ thiệt hại, tổn thất (nếu có) cho Bên còn lại.\n' +
+          '7.2 Các Bên phải bồi hoàn và giữ cho Bên kia, các công ty con và bên liên kết của Bên kia không chịu thiệt hại bởi các chi phí, phí tổn, tiền phạt, tổn thất, thiệt hại và khoản nợ phát sinh từ khiếu nại, yêu cầu thanh toán hoặc vụ kiện liên quan đến thông tin không chính xác, không đầy đủ, bất hợp pháp hoặc Hợp đồng này.',
+          '7.1 The Parties undertake to comply with this Agreement. A Party that violates any provision shall pay a penalty of ' + record.penaltyPercent + '% (or another maximum penalty permitted by Vietnamese law from time to time) of the value of the breached obligation and compensate the other Party for all damages and losses (if any).\n' +
+          '7.2 Each Party shall indemnify and hold the other Party, its subsidiaries and affiliates harmless from costs, expenses, fines, penalties, losses, damages and liabilities arising from claims, demands or actions resulting from inaccurate, incomplete or illegal information or otherwise relating to this Agreement.'
+        );
         addTerms(terms.slice(Math.min(4, terms.length)));
       }
+
+      var hasWitnessText = terms.some(function(t) { return /ĐỂ LÀM CHỨNG|IN WITNESS WHEREOF/i.test(String(t.textVi || '') + ' ' + String(t.textEn || '')); });
+      if (!hasWitnessText) {
+        addParagraph('ĐỂ LÀM CHỨNG, Hợp đồng này đã được lập và ký bởi người đại diện có thẩm quyền của Các Bên vào ngày ghi trên.', { align: H_ALIGN.JUSTIFY, size: 10.5, before: 6, after: 2 });
+        addParagraph('IN WITNESS WHEREOF, the Parties hereto have caused the Agreement to be signed in their respective names by their duly authorized representatives as of the date written above.', { align: H_ALIGN.JUSTIFY, bold: false, italic: true, size: 10.5, before: 0, after: 8 });
+      } else {
+        addParagraph('', { after: 6 });
+      }
+      addSignatures();
     }
-    addParagraph('ĐẠI DIỆN / FOR AND ON BEHALF OF THE PARTIES', DocumentApp.ParagraphHeading.HEADING2);
-    addSignatures();
   }
   document.saveAndClose();
   var source = DriveApp.getFileById(document.getId());
@@ -12024,7 +13204,46 @@ function exportFestiveContractDraft(token, payload, format, logo) {
   } catch (error) { return { success: false, message: String(error.message || error) }; }
 }
 
-function exportFestivePaymentRequest(token, contractId, format, amount, note, logo) {
+function exportFestivePaymentRequest(token, contractId, format, amount, note, logo, options) {
+  try {
+    var exportActor = purchaseRequireActor_(token);
+    var ss = getPurchaseSpreadsheet_();
+    var opts = options && typeof options === 'object' ? options : null;
+    var actualLogo = logo;
+    if (logo && typeof logo === 'object') {
+      opts = logo;
+      actualLogo = undefined;
+    }
+    return quickappWithScopedLock_('FESTIVE_CONTRACT_EXPORT', {
+      spreadsheet: ss,
+      subKey: String(contractId || '').trim(),
+      timeoutMs: 30000,
+      ttlSeconds: 120
+    }, function() {
+      var result = getFestiveContract(token, contractId);
+      if (!result.success) throw new Error(result.message);
+      amount = Number(amount);
+      if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Số tiền đề nghị phải là số nguyên dương.');
+      var rawDate = opts && opts.paymentDate ? String(opts.paymentDate).trim() : '';
+      var paymentDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+        ? rawDate
+        : Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+      var goodsDesc = opts && opts.goodsDesc ? String(opts.goodsDesc).trim() : 'mặt hàng quà tặng / rượu';
+      var payment = {
+        amount: amount,
+        note: String(note || 'Thanh toán hợp đồng số ' + result.contract.contractNumber),
+        date: paymentDate,
+        goodsDesc: goodsDesc || 'mặt hàng quà tặng / rượu'
+      };
+      var output = festiveContractBuildDocument_(result.contract, null, format, actualLogo, payment);
+      var saved = festiveRecordExport_(output, format, 'PAYMENT', result.contract, exportActor, '', amount, payment.note);
+      SpreadsheetApp.flush();
+      return saved;
+    });
+  } catch (error) { return { success: false, message: String(error.message || error) }; }
+}
+
+function exportFestiveLiquidation(token, contractId, format, liquidationData, logo) {
   try {
     var exportActor = purchaseRequireActor_(token);
     var ss = getPurchaseSpreadsheet_();
@@ -12036,16 +13255,37 @@ function exportFestivePaymentRequest(token, contractId, format, amount, note, lo
     }, function() {
       var result = getFestiveContract(token, contractId);
       if (!result.success) throw new Error(result.message);
-      amount = Number(amount);
-      if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Số tiền đề nghị phải là số nguyên dương.');
-      var payment = { amount: amount, note: String(note || 'Thanh toán hợp đồng số ' + result.contract.contractNumber),
-        date: Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd') };
-      var output = festiveContractBuildDocument_(result.contract, null, format, logo, payment);
-      var saved = festiveRecordExport_(output, format, 'PAYMENT', result.contract, exportActor, '', amount, payment.note);
+      var contract = result.contract;
+      var type = String(format || '').toUpperCase();
+      if (type !== 'PDF' && type !== 'DOCX') throw new Error('VALIDATION: Chỉ hỗ trợ xuất PDF hoặc Word.');
+      var data = liquidationData && typeof liquidationData === 'object' ? liquidationData : {};
+      var rawDate = String(data.date || '').trim();
+      var liqDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+        ? rawDate
+        : Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+      var deliveredAmount = data.deliveredAmount !== undefined && data.deliveredAmount !== '' ? Number(data.deliveredAmount) : Number(contract.contractAmount || 0);
+      if (!isFinite(deliveredAmount) || deliveredAmount < 0) deliveredAmount = Number(contract.contractAmount || 0);
+      var liquidationAmount = data.liquidationAmount !== undefined && data.liquidationAmount !== '' ? Number(data.liquidationAmount) : deliveredAmount;
+      if (!isFinite(liquidationAmount) || liquidationAmount < 0) liquidationAmount = deliveredAmount;
+      var paidAmount = data.paidAmount !== undefined && data.paidAmount !== '' ? Number(data.paidAmount) : Number(contract.advanceAmount || 0);
+      if (!isFinite(paidAmount) || paidAmount < 0) paidAmount = Number(contract.advanceAmount || 0);
+      var remainingAmount = Math.max(0, liquidationAmount - paidAmount);
+      var liquidation = {
+        date: liqDate,
+        deliveredAmount: Math.round(deliveredAmount),
+        liquidationAmount: Math.round(liquidationAmount),
+        paidAmount: Math.round(paidAmount),
+        remainingAmount: Math.round(remainingAmount)
+      };
+      var output = festiveContractBuildDocument_(contract, null, type, logo, null, liquidation);
+      var saved = festiveRecordExport_(output, type, 'LIQUIDATION', contract, exportActor, contract.contractNumber + '-TL', liquidation.liquidationAmount, 'Biên bản nghiệm thu và thanh lý');
       SpreadsheetApp.flush();
       return saved;
     });
-  } catch (error) { return { success: false, message: String(error.message || error) }; }
+  } catch (error) {
+    Logger.log('exportFestiveLiquidation error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
 }
 
 function exportFestiveContract(token, contractId, format, logo) {
@@ -12611,7 +13851,7 @@ function getExportDataWithSortingAndVendor(token, requestUserStore) {
   var festiveMappings = warehouseFestiveMappingsOrEmpty_();
   var ss = getPurchaseSpreadsheet_();
   var logData = warehouseLedgerDataForScope_(ss, requestedStore);
-  var masterSheet = ss.getSheetByName("query result"); 
+  var masterSheet = ss.getSheetByName("Export") || ss.getSheetByName("Query result"); 
   
   // -----------------------------------------------------------------------
   // BƯỚC 1: XÂY DỰNG BẢN ĐỒ NCC TỪ MASTER DATA (LÀM GỐC)

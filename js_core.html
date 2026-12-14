@@ -421,6 +421,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         getCountry: getCountry,
                         getLocale: getLocale,
                         getFunctionalCurrency: getFunctionalCurrency,
+                        getDecimalDigits: getDecimalDigits,
                         setConfig: setConfig,
                         setCatalog: setCatalog
                     };
@@ -855,6 +856,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         });
                     }
                     currentSessionId = 1;
+                    restoreQuotationDiscount(sessions.find(s => s.id === currentSessionId));
                     renderTabs();
                     if (typeof renderTable === 'function') renderTable();
                     loadImagesForCurrentSession(); // Tải ảnh của bảng 1
@@ -1132,9 +1134,6 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     // A. LƯU DỮ LIỆU CỦA BẢNG CŨ TRƯỚC KHI CHUYỂN
                     const oldSess = sessions.find(s => s.id === currentSessionId);
                     if (oldSess) {
-                        // Lưu Discount
-                        const discInput = document.getElementById('discountInput');
-                        oldSess.discount = parseFloat(discInput ? discInput.value : 0);
                         // Lưu Ảnh
                         saveImagesToCurrentSession();
                     }
@@ -1144,11 +1143,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     const newSess = sessions.find(s => s.id === currentSessionId);
 
                     // C. KHÔI PHỤC DỮ LIỆU CỦA BẢNG MỚI
-                    if (newSess) {
-                        document.getElementById('discountInput').value = newSess.discount;
-                        const discDisplay = document.getElementById('displayDiscountVal');
-                        if (discDisplay) discDisplay.innerText = newSess.discount;
-                    }
+                    restoreQuotationDiscount(newSess);
 
                     renderTabs();
                     if (typeof renderTable === 'function') renderTable();
@@ -1156,6 +1151,12 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                     showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("da_chuyen_sang_bang", { name: newSess.name }) : `Đã chuyển sang: ${newSess.name}`, "info");
                 }
+                function restoreQuotationDiscount(session) {
+                    currentDiscount = session?.voucher || { type: 'NONE', value: 0, name: '' };
+                    const input = document.getElementById('discountInput');
+                    if (input) input.value = session?.voucher?.value || session?.discount || 0;
+                }
+
                 // 4. Hàm Lưu ảnh từ màn hình vào biến Session
                 function saveImagesToCurrentSession() {
                     const sess = sessions.find(s => s.id === currentSessionId);
@@ -1192,11 +1193,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         if (idx > -1) {
                             sessions.splice(idx, 1);
                             // Nếu xóa bảng đang chọn, chuyển về bảng đầu tiên
-                            if (id === currentSessionId) {
-                                currentSessionId = sessions[0].id;
-                            }
-                            renderTabs();
-                            switchSession(currentSessionId);
+                            switchSession(id === currentSessionId ? sessions[0].id : currentSessionId);
                         }
                     };
                     if (typeof confirmAction === 'function') {

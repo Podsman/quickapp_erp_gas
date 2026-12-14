@@ -112,10 +112,10 @@ test('returns an explicit failure when required vendor columns cannot be found',
     assert.match(result.message, /Vendor ID\/Vendor Name/);
 });
 
-test('does not fall back to another master-data sheet when Query result is missing', () => {
+test('does not fall back to another master-data sheet when Export is missing', () => {
     const result = createContext(null).purchaseGetVendorMasterData();
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'MASTER_VENDOR_READ_FAILED');
-    assert.match(result.message, /Query result/);
+    assert.match(result.message, /Export/);
 });

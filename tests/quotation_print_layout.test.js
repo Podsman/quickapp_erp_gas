@@ -8,6 +8,29 @@ const headerFunction = printSource.match(/function buildQuotationHeader\([\s\S]*
 assert.ok(headerFunction, 'shared quotation header formatter must exist');
 const buildQuotationHeader = new Function(`${headerFunction[0]}\nreturn buildQuotationHeader;`)();
 
+const amountFunction = printSource.match(/function quotationAmounts\([\s\S]*?\n\}/)[0];
+const quotationAmounts = new Function(`${amountFunction}\nreturn quotationAmounts;`)();
+
+test('quotation footer applies a voucher once after line discounts across VAT rates', () => {
+    const items = [
+        { quantity: 2, priceNoVat: 100000, priceWithVat: 108000, lineDiscount: 50 },
+        { quantity: 1, priceNoVat: 200000, priceWithVat: 220000 }
+    ];
+    const footer = voucher => quotationAmounts({ items, voucher });
+    const amounts = voucher => footer(voucher).rows.map(row => row.amount);
+    assert.deepEqual(amounts(null), [300000, 28000, 328000]);
+    assert.deepEqual(amounts({ type: 'PERCENT', value: 10 }), [328000, -32800, 270000, 25200, 295200]);
+    assert.equal(footer({ type: 'PERCENT', value: 10 }).rows[1].label, 'Chiết khấu (10%)');
+    assert.deepEqual(amounts({ type: 'FIXED', value: 16400 }), [328000, -16400, 285000, 26600, 311600]);
+    assert.deepEqual(amounts({ type: 'FIXED', value: 500000 }), [328000, -328000, 0, 0, 0]);
+    assert.equal(quotationAmounts({ items, discount: 10 }).total, 295200);
+});
+
+test('quotation footer reconciles fractional prices in the print currency', () => {
+    const session = { items: [{ quantity: 1, priceWithVat: 10.75, vatRate: 0.08 }], discount: 10 };
+    assert.deepEqual(quotationAmounts(session, 2).rows.slice(-3).map(row => row.amount), [8.96, 0.72, 9.68]);
+});
+
 test('shared quotation header prefers the configured store details', () => {
     const header = buildQuotationHeader(
         '  Nguyễn Văn An ',

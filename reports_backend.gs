@@ -256,7 +256,7 @@ function reportsGetGrossMargin(token) {
     var productMap = {};
 
     // Nạp danh mục giá vốn từ Query result
-    var prodSheet = spreadsheet.getSheetByName('Query result');
+    var prodSheet = (spreadsheet.getSheetByName('Export') || spreadsheet.getSheetByName('Query result'));
     var costPriceMap = {};
     if (prodSheet && prodSheet.getLastRow() > 1) {
       var pData = prodSheet.getDataRange().getValues();
@@ -533,7 +533,7 @@ function reportsGetSlowInventory(token) {
   try {
     var spreadsheet = getReportsSpreadsheet_();
     var slowItems = [];
-    var prodSheet = spreadsheet.getSheetByName('Query result');
+    var prodSheet = (spreadsheet.getSheetByName('Export') || spreadsheet.getSheetByName('Query result'));
 
     if (prodSheet && prodSheet.getLastRow() > 1) {
       var data = prodSheet.getDataRange().getValues();
@@ -1034,7 +1034,7 @@ function reportsGetInventoryTurnover(token) {
     var totalValuation = 0;
     var totalItems = 0;
 
-    var prodSheet = spreadsheet.getSheetByName('Query result');
+    var prodSheet = (spreadsheet.getSheetByName('Export') || spreadsheet.getSheetByName('Query result'));
     if (prodSheet && prodSheet.getLastRow() > 1) {
       var data = prodSheet.getDataRange().getValues();
       var headers = data[0].map(function(h) { return String(h || '').trim(); });
