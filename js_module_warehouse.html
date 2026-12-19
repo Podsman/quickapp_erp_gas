@@ -2283,7 +2283,7 @@ function whEsc_(str) {
                         }
                         window.pendingFestiveOrderExport = null;
                         if (typeof window.completeFestiveOrderExport === 'function') {
-                            window.completeFestiveOrderExport(pending.orderNumber);
+                            window.completeFestiveOrderExport(pending.orderNumber, res.status);
                         }
                         if (onComplete) onComplete(true);
                     }).withFailureHandler(function(error) {
@@ -2293,6 +2293,7 @@ function whEsc_(str) {
                         if (onComplete) onComplete(false);
                     }).updateFestiveOrderStatus(sessionStorage.getItem('purchaseSession'), {
                         orderNumber: pending.orderNumber,
+                        warehouse: pending.warehouse,
                         action: 'DEDUCT'
                     });
                 }
@@ -2411,6 +2412,8 @@ function whEsc_(str) {
                     const statusSelect = document.getElementById('voucherStatusSelect');
                     const chosenStatus = statusSelect ? statusSelect.value : (intent === 'DRAFT' ? 'DRAFT' : 'CONFIRMED');
 
+                    const pendingOrder = window.pendingFestiveOrderExport;
+                    const linkedExport = currentWarehouseFestiveMode && currentVoucherMode === 'EXPORT' && pendingOrder?.voucherNumber === vNum;
                     const payload = {
                         action: currentVoucherMode,
                         voucherNumber: vNum,
@@ -2424,7 +2427,7 @@ function whEsc_(str) {
                         warehouse: warehouse,
                         sourceWarehouse: warehouse,
                         destinationWarehouse: destinationWarehouse,
-                        reason: reason,
+                        reason: linkedExport ? reason + ' [[SO:' + encodeURIComponent(pendingOrder.orderNumber) + ']]' : reason,
                         status: intent === 'DRAFT' ? 'DRAFT' : chosenStatus,
                         warehouseProfile: currentWarehouseFestiveMode ? 'FESTIVE' : '',
                         items: items
@@ -6745,6 +6748,11 @@ function whEsc_(str) {
                         warehousePopulateVoucherModal(v, false);
                     }
                 }
+
+                window.editFestiveHistoryVoucher = function(voucher) {
+                    currentWarehouseFestiveMode = true;
+                    warehousePopulateVoucherModal(voucher, false);
+                };
 
                 function warehousePopulateVoucherModal(voucher, readOnly) {
                     const action = String(voucher.action || voucher.type || currentVouchersListMode).toUpperCase();

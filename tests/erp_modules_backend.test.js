@@ -2200,3 +2200,58 @@ test('getFestiveOrders deduplicates duplicate SO numbers and saveFestiveHamperOr
     assert.equal(itemLinesRes.items[1].optionCode, 'SO-HANATBP_FESTIVE-000003B');
     assert.equal(itemLinesRes.items[1].optionKey, 'B');
 });
+
+test('Dispatch reschedule persists in FESTIVE_ORDERS and renders after fresh schedule and Timeline loads', async () => {
+    const {context:db,spreadsheet}=createHarness();
+    const config=spreadsheet.getSheetByName('Config_Warehouse');
+    config.getRange(1,1,1,5).setValues([['Store Name','Dept','Warehouse','Site','Festive Warehouse']]);
+    config.getRange(2,5).setValue('HAN_FESTIVE');
+    spreadsheet.addUser('dispatcher','warehouse','RGSTBP','active','RGSTBP');
+    const token=session(db,'dispatcher');
+    const orderNumber='SO-TEST-CHANGE';
+    const created=db.saveFestiveHamperOrder(token,{orderNumber,customer:'Test',phone:'0900000000',festiveWarehouse:'HAN_FESTIVE',
+        deliveryDate:'2026-12-24',deliveryShift:'MORNING',items:[{code:'TEST-1',name:'Test',qty:1,unitPrice:15000}]});
+    assert.equal(created.success,true,created.message);
+    const sheet=db.getFestiveOrdersSheet_();
+    const record=()=>sheet.getDataRange().getValues().find(row=>row[0]===orderNumber);
+    const before=record().slice();
+    assert.equal(before[19],'2026-12-24');
+    function client(file) {
+        const elements=new Map();
+        function el(id) {
+            if(!elements.has(id)) elements.set(id,{id,style:{},value:id==='hamperShiftFilter'?'ALL':'',innerHTML:'',
+                appendChild(){},remove(){elements.delete(id)},addEventListener(){},classList:{add(){},remove(){},toggle(){},contains(){return false}}});
+            return elements.get(id);
+        }
+        const c={console,Date,sessionStorage:{getItem:()=>token},localStorage:{getItem:()=>null},addEventListener(){},
+            document:{body:{insertAdjacentHTML(){}},createElement:()=>({}),getElementById:el,addEventListener(){},querySelectorAll:()=>[]},
+            google:{script:{get run(){return {withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){this.fail=fn;return this},
+                getHamperSchedule(...args){this.ok(db.getHamperSchedule(...args))},
+                updateFestiveOrderDelivery(...args){this.ok(db.updateFestiveOrderDelivery(...args))},
+                getOrderTimelineData(...args){this.ok(db.getOrderTimelineData(...args))},
+                getFestiveOrders(...args){this.ok(db.getFestiveOrders(...args))}}}}}};
+        c.window=c;
+        vm.createContext(c);
+        vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8').match(/<script\b[^>]*>([\s\S]*?)<\/script>/i)[1],c);
+        return {c,el};
+    }
+    const edit=client('js_module_bom.html');
+    edit.c.openHamperScheduleModal('HAN_FESTIVE');
+    edit.c.openHamperRescheduleModal(0);
+    assert.equal(edit.el('hamperRescheduleDate').value,'2026-12-24');
+    edit.el('hamperRescheduleDate').value='2026-12-25';
+    edit.c.saveHamperDeliveryDate();
+    assert.equal(record()[19],'2026-12-25');
+    assert.equal(record()[1],before[1]);
+    assert.equal(record()[8],before[8]);
+    const reload=client('js_module_bom.html');
+    reload.c.openHamperScheduleModal('HAN_FESTIVE');
+    assert.equal(reload.c.hamper_GlobalData[0].dateDisplay,'25/12/2026');
+    const timeline=client('js_module_warehouse.html');
+    vm.runInContext("timelineFestiveWarehouseScope='HAN_FESTIVE'; loadTimelineDataNew()",timeline.c);
+    await new Promise(resolve=>setImmediate(resolve));
+    const html=timeline.el('timeline-container-new').innerHTML;
+    assert.match(html,/SO-TEST-CHANGE/);
+    assert.match(html,/25\/12\/2026/);
+    assert.doesNotMatch(html,/24\/12\/2026/);
+});

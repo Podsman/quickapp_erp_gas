@@ -45,6 +45,7 @@ function createDashboardContext(response, festiveOrders, inventoryResponse = { s
                         else classes.add(value);
                     }
                 },
+                set hidden(value) { if (value) classes.add('hidden'); else classes.delete('hidden'); },
                 get hidden() { return classes.has('hidden'); }
             });
         }
@@ -86,6 +87,11 @@ function createDashboardContext(response, festiveOrders, inventoryResponse = { s
                     const runner = {
                         withSuccessHandler(handler) { this.success = handler; return this; },
                         withFailureHandler(handler) { this.failure = handler; return this; },
+                        getFestiveWarehouseStores(token) {
+                            assert.equal(token, 'valid-session');
+                            if (response instanceof Error) return this.failure(response);
+                            this.success({ success: true, stores: [{ code: 'S01', name: 'One', festiveWarehouse: 'S01_FESTIVE' }] });
+                        },
                         getFestiveWarehouseDashboard(token) {
                             assert.equal(token, 'valid-session');
                             if (response instanceof Error) this.failure(response);
@@ -172,6 +178,21 @@ test('Festive dashboard loads authorized voucher details and safely renders item
     element('festiveWarehouseBranchFilter').value = 'SITE-1_FESTIVE';
     context.launchFestiveWarehouseAction('STOCKTAKE');
     assert.deepEqual(stocktakeBranch, { selectedWarehouse: 'SITE-1_FESTIVE', festive: true, current: 'SITE-1_FESTIVE' });
+});
+
+test('null Apps Script result recovers the warehouse filter without stale vouchers', () => {
+    const { context, element } = createDashboardContext(null);
+    context.openFestiveWarehouseWorkspace();
+    assert.match(element('festiveWarehouseBranchFilter').innerHTML, /S01_FESTIVE/);
+    assert.match(element('festiveWarehouseStatus').textContent, /Chưa tải được chứng từ/);
+    assert.equal(context.dashboardData.vouchers.length, 0);
+});
+
+test('explicit authorization failures never trigger the fallback list', () => {
+    const { context, element } = createDashboardContext({ success: false, message: 'Access denied' });
+    context.openFestiveWarehouseWorkspace();
+    assert.doesNotMatch(element('festiveWarehouseBranchFilter').innerHTML, /S01_FESTIVE/);
+    assert.match(element('festiveWarehouseStatus').textContent, /Access denied/);
 });
 
 test('Festive dashboard displays API failures explicitly', () => {
@@ -1728,7 +1749,7 @@ test('Enhanced Festive Movement Journal: Full-screen modal, direct Excel paste (
     assert.equal(initialOrder[1], 'code');
 
     // Reorder: move 'code' to position 0
-    const reordered = ['code', 'stt', 'name', 'unit', 'onHand', 'qty', 'afterStock', 'note', 'action'];
+    const reordered = ['code', 'stt', 'name', 'unit', 'onHand', 'qty', 'afterStock', 'reserved', 'availableAfter', 'note', 'action'];
     context.saveFestiveMJColumnOrder(reordered);
     assert.equal(JSON.stringify(context.getFestiveMJColumnOrder()), JSON.stringify(reordered));
 
@@ -1853,11 +1874,10 @@ test('Festive Order Detail: Add, edit, remove products, modify order info, save 
     context.addFestiveDetailOrderItem();
     assert.equal(context.currentEditingOrderDetail.items.length, 3);
 
-    // Mock confirm cho remove
-    const originalConfirm = context.confirm;
-    context.confirm = () => true;
-
+    // Xác nhận xóa mặt hàng qua ERP dialog (không dùng native confirm)
     context.removeFestiveDetailOrderItem('SKU-B');
+    assert.equal(element('festiveErpConfirmModal').style.display, 'flex');
+    context.closeFestiveErpConfirmDialog(true);
     assert.equal(context.currentEditingOrderDetail.items.length, 2);
     assert.equal(context.currentEditingOrderDetail.items.some(it => it.code === 'SKU-B'), false);
 
@@ -1886,13 +1906,13 @@ test('Festive Order Detail: Add, edit, remove products, modify order info, save 
     assert.match(element('reservationTableBody').innerHTML, /2[.,]?745[.,]?000 đ/);
     assert.match(element('resOrderCountDisplay').textContent, /Tổng tiền: 2[.,]?745[.,]?000 đ/);
 
-    // 8. Xóa đơn hàng
+    // 8. Xóa đơn hàng qua ERP dialog
     context.deleteFestiveOrderFromDetail('DH-SO-FESTIVE-999');
+    assert.equal(element('festiveErpConfirmModal').style.display, 'flex');
+    context.closeFestiveErpConfirmDialog(true);
     assert.doesNotMatch(element('reservationTableBody').innerHTML, /Tập Đoàn Sao Mai Group/);
     assert.match(element('resOrderCountDisplay').textContent, /Tổng tiền: 0 đ/);
     assert.equal(element('festiveOrderDetailModal').style.display, 'none');
-
-    context.confirm = originalConfirm;
 });
 
 test('Festive Order: Rounds floating-point prices/totals, supports multi-quantity & paste SKU entry, and deduplicates SO numbers', () => {
@@ -2579,4 +2599,448 @@ test('Contract modal z-index cascade ensures detail, PLHD, editor, and delete mo
         'Contract delete confirmation must stack above contract detail and contracts list');
     assert.ok(zById['#festiveAppendixDeleteModal'] > zById['#festiveContractAppendixModal'],
         'PLHD delete confirmation must stack above PLHD modal');
+});
+test('pasting 25,000 Festive journal rows keeps all lines editable across pages', () => {
+    const { context, element } = createDashboardContext({ success: true, vouchers: [], stores: [] });
+    const text = Array.from({ length: 25000 }, (_, i) => (i + 1) + '\tSKU-' + i + '\t-2').join('\n');
+    assert.equal(context.parseAndApplyFestiveMJPastedData(text, { replace: true, autoSign: false }), 25000);
+    assert.equal(context.festiveMJItems.length, 25000);
+    assert.equal((element('festiveMJItemsTableBody').innerHTML.match(/mj-stt/g) || []).length, 100);
+    context.changeFestiveMJPage(249);
+    assert.match(element('festiveMJItemsTableBody').innerHTML, /SKU-24999/);
+    context.onFestiveMJItemQtyChange(24999, 7);
+    assert.equal(context.festiveMJItems[24999].quantity, 7);
+    assert.equal(context.festiveMJItems[0].quantity, -2);
+});
+test('reconciled orders only propose unshipped SKU quantities across repeated lines', () => {
+    const { context, element } = createDashboardContext({ success: true });
+    const order = {
+        id: 'DH-1', orderNumber: 'SO-1', festiveWarehouse: 'F1', status: 'RESERVED',
+        fulfillment: { SKU: { ordered: 10, posted: 4, pending: 2, remaining: 6, holdAdjustment: 4 } },
+        items: [{ code: 'SKU', name: 'Product', qty: 3 }, { code: 'SKU', name: 'Product', qty: 7 }]
+    };
+    context.google.script = { run: {
+        withSuccessHandler(fn) { this.success = fn; return this; },
+        withFailureHandler() { return this; },
+        getFestiveReservationSnapshot() {
+            this.success({ success: true, orders: [order], stocks: { F1: [{ code: 'SKU', qty: 4, pendingExportQty: 2 }] } });
+        }
+    } };
+    context.openOrderReservationModal('F1');
+    assert.equal(order.stockAvailable, true);
+    assert.match(element('reservationTableBody').innerHTML, /Đã xuất một phần/);
+    const draftLines = [];
+    context.openWarehouseVoucherModal = () => { element('voucherNumber').value = 'PX1'; };
+    context.addVoucherItemRow = line => draftLines.push(line);
+    context.markOrderDepositedAndDeduct(order.id);
+    assert.deepEqual(draftLines.map(line => line.qty), [4]);
+});
+
+test('Movement history filters MJ, restores signed draft lines, selects every filtered page and confirms deletion', async () => {
+    const vouchers=Array.from({length:32},(_,i)=>({id:'id'+i,version:3,voucherNumber:'MJ-'+String(i).padStart(3,'0'),
+        action:i===31?'IMPORT':'MOVEMENT_JOURNAL',sourceWarehouse:'S1_FESTIVE',festiveWarehouse:'S1_FESTIVE',
+        status:'DRAFT',canEdit:true,canDelete:true,date:'2026-12-17',reason:'[SCRAP] Hủy hàng\nGhi chú 1',
+        items:[{code:'ABC',quantity:2,ledgerAction:'EXPORT',name:'Bánh'},{code:'XYZ',quantity:4,ledgerAction:'IMPORT',name:'Trà'}]}));
+    const {context:c, element:el}=createDashboardContext({success:true,stores:[{name:'S1',festiveWarehouse:'S1_FESTIVE'}],vouchers});
+    c.refreshFestiveWarehouseDashboard();
+    c.launchFestiveWarehouseAction('MOVEMENT_JOURNAL');
+    const root=el('mjHistory');
+    const click=(mj,index=0)=>root.onclick({target:{closest:()=>({dataset:{mj,index}})}});
+    assert.equal(root.hidden,false);
+    assert.match(el('mjCount').textContent,/31 phiếu/);
+    assert.match(el('mjRows').innerHTML,/−2/);
+    assert.match(el('mjRows').innerHTML,/\+4/);
+    await click('detail');
+    assert.match(el('mjDetail').innerHTML,/Ghi chú 1/);
+    await click('back');
+    el('mjCheckAll').checked=true;
+    root.onchange({target:el('mjCheckAll')});
+    assert.match(el('mjBulk').textContent,/31/);
+    c.confirm=()=>false;
+    await click('delete');
+    assert.equal(c.dashboardData.vouchers.length,32);
+    await click('all');
+    assert.match(el('mjCount').textContent,/32 phiếu/);
+    assert.equal(el('mjBulk').disabled,true);
+    await click('journal');
+    await click('edit');
+    assert.equal(el('festiveMJVoucherNumber').value,'MJ-030');
+    assert.equal(el('festiveMJNote').value,'Ghi chú 1');
+    assert.equal(el('festiveMJWarehouseSelect').disabled,true);
+    assert.match(el('festiveMJItemsTableBody').innerHTML,/-2/);
+    c.closeFestiveMJFormModal();
+    await click('new');
+    assert.equal(el('festiveMovementJournalModal').style.display,'flex');
+});
+
+test('Movement preview pages 1001 lines and restores last page after full print', async () => {
+    const items=Array.from({length:1001},(_,i)=>({code:'SKU-'+(10000+i),quantity:1,ledgerAction:'IMPORT'}));
+    const vouchers=[{id:'mj1',voucherNumber:'MJ-1',action:'MOVEMENT_JOURNAL',sourceWarehouse:'S1_FESTIVE',festiveWarehouse:'S1_FESTIVE',status:'POSTED',date:'2026-12-17',items}];
+    const {context:c,element:el,listeners}=createDashboardContext({success:true,stores:[{name:'S1',festiveWarehouse:'S1_FESTIVE'}],vouchers});
+    c.refreshFestiveWarehouseDashboard();
+    c.launchFestiveWarehouseAction('MOVEMENT_JOURNAL');
+    const root=el('mjHistory'), html=()=>el('mjDetail').innerHTML;
+    const click=mj=>root.onclick({target:{closest:()=>({dataset:{mj,index:0}})}});
+    await click('detail');
+    assert.equal(html().match(/SKU-\d+/g).length,100);
+    await click('detailNext');
+    assert.match(html(),/SKU-10100/);
+    await click('detailPrev');
+    assert.match(html(),/SKU-10000/);
+    root.onchange({target:{id:'mjPageNumber',value:'999'}});
+    assert.match(html(),/SKU-11000/);
+    assert.equal(html().match(/SKU-\d+/g).length,1);
+    listeners.beforeprint();
+    assert.equal(html().match(/SKU-\d+/g).length,1001);
+    listeners.afterprint();
+    assert.equal(html().match(/SKU-\d+/g).length,1);
+    await click('back');
+    await click('detail');
+    assert.match(html(),/SKU-10000/);
+});
+
+test('Reservation pagination opens Delivery for the visible order without replacing the cart', () => {
+    const orders=Array.from({length:11},(_,i)=>({id:'id'+i,orderNumber:'SO-'+(100+i),customer:'Khách '+i,
+        address:'Địa chỉ '+i,phone:'0900000000',festiveWarehouse:'SITE-1_FESTIVE',status:'UNALLOCATED',
+        items:[{code:'SP'+i,name:'Trà',qty:i+1,unitPrice:100}]}));
+    const {context:c,element:el}=createDashboardContext({success:true,stores:[]},orders,{warehouse:'SITE-1_FESTIVE',stock:[]});
+    c.openOrderReservationModal('SITE-1_FESTIVE');
+    const rows=()=>el('reservationTableBody').innerHTML;
+    assert.equal(rows().match(/openReservationDelivery/g).length,10);
+    assert.match(rows(),/openFestiveContractFromOrder[^]*?openReservationDelivery/);
+    c.changeReservationPage(1);
+    assert.equal(rows().match(/openReservationDelivery/g).length,1);
+    assert.equal(el('resNext').disabled,true);
+    const selected=orders.find(o=>rows().includes(o.orderNumber));
+    vm.runInContext(readScript('js_module_delivery.html'),c);
+    const cart=[{code:'old'}]; c.tableData=cart; c.dnItems=[];
+    c.openDeliveryModal=wh=>assert.equal(wh,'SITE-1_FESTIVE');
+    c.openReservationDelivery(0);
+    assert.equal(c.tableData,cart);
+    assert.equal(el('dnPoRef').value,selected.orderNumber);
+    assert.equal(el('dnAddress').value,selected.address);
+    assert.equal(c.dnItems[0].qty,selected.items[0].qty);
+    assert.equal(el('btnSavePrintDelivery').style.display,'inline-flex');
+    el('resOrderSearch').value='SO-105';
+    c.filterReservationOrders();
+    assert.match(rows(),/SO-105/);
+    assert.equal(el('resPrev').disabled,true);
+    el('resOrderSearch').value='';
+    c.changeReservationPage(1,25);
+    assert.equal(rows().match(/openReservationDelivery/g).length,11);
+});
+
+test('ERP reservation button is high-contrast and clickable on partial stock, immediately deducts Available Physical, and exports Hamper Excel matrix', () => {
+    const order1 = {
+        id: 'DH-ERP-1',
+        orderNumber: 'SO-ERP-001',
+        customer: 'Công ty A',
+        phone: '0901111111',
+        festiveWarehouse: 'SITE-1_FESTIVE',
+        status: 'UNALLOCATED',
+        fulfillment: {
+            'SKU-1': { ordered: 6, posted: 0, pending: 0, remaining: 6, holdAdjustment: 0 },
+            'SKU-2': { ordered: 5, posted: 0, pending: 0, remaining: 5, holdAdjustment: 0 }
+        },
+        items: [
+            { code: 'SKU-1', name: 'Hộp quà 1', unit: 'PCS', qty: 4, unitPrice: 100000, optionKey: 'A', optionName: 'Option A' },
+            { code: 'SKU-1', name: 'Hộp quà 1', unit: 'PCS', qty: 2, unitPrice: 100000, optionKey: 'B', optionName: 'Option B' },
+            { code: 'SKU-2', name: 'Trà túi lọc', unit: 'BOX', qty: 5, unitPrice: 50000, optionKey: 'A', optionName: 'Option A' }
+        ]
+    };
+    const order2 = {
+        id: 'DH-ERP-2',
+        orderNumber: 'SO-ERP-002',
+        customer: 'Công ty B',
+        phone: '0902222222',
+        festiveWarehouse: 'SITE-1_FESTIVE',
+        status: 'UNALLOCATED',
+        fulfillment: {
+            'SKU-1': { ordered: 5, posted: 0, pending: 0, remaining: 5, holdAdjustment: 0 }
+        },
+        items: [
+            { code: 'SKU-1', name: 'Hộp quà 1', unit: 'PCS', qty: 5, unitPrice: 100000, optionKey: 'A', optionName: 'Option A' }
+        ]
+    };
+
+    const { context: c, element: el } = createDashboardContext(
+        { success: true, stores: [{ code: 'S01', name: 'Store 1', festiveWarehouse: 'SITE-1_FESTIVE' }], vouchers: [] },
+        [order1, order2],
+        {
+            warehouse: 'SITE-1_FESTIVE',
+            stock: [
+                { code: 'SKU-1', name: 'Hộp quà 1', unit: 'PCS', qty: 10, pendingExportQty: 0 },
+                { code: 'SKU-2', name: 'Trà túi lọc', unit: 'BOX', qty: 2, pendingExportQty: 0 },
+                { code: 'SKU-3', name: 'Rượu vang dự phòng', unit: 'BTL', qty: 15, pendingExportQty: 0 }
+            ]
+        }
+    );
+
+    c.openOrderReservationModal('SITE-1_FESTIVE');
+
+    // 1. Giữ tồn button on order1 (partial stock: SKU-1 enough, SKU-2 short) must NOT be disabled and must use high-contrast styling
+    const tableHtml = el('reservationTableBody').innerHTML;
+    assert.match(tableHtml, /onclick="reserveOrderStock\('DH-ERP-1'\)"/);
+    assert.doesNotMatch(tableHtml, /onclick="reserveOrderStock\('DH-ERP-1'\)"\s+disabled/);
+    assert.match(tableHtml, /background:#ea580c;color:#ffffff/);
+
+    // 2. Clicking Giữ tồn on partial-stock order1 opens the commercial ERP confirmation dialog (no native window.confirm),
+    //    and confirming it reserves order1 and IMMEDIATELY reduces Available Physical for order2
+    assert.equal(order2.stockAvailable, true); // Before order1 reserves: 10 >= 5
+    let nativeConfirmCalled = false;
+    c.window.confirm = () => { nativeConfirmCalled = true; return true; };
+    c.reserveOrderStock('DH-ERP-1');
+    assert.equal(nativeConfirmCalled, false);
+    assert.equal(el('festiveErpConfirmModal').style.display, 'flex');
+    assert.match(el('festiveErpConfirmDocCode').textContent, /SO-ERP-001/);
+    assert.match(el('festiveErpConfirmTableBody').innerHTML, /SKU-2/);
+    assert.equal(order1.status, 'UNALLOCATED');
+    c.closeFestiveErpConfirmDialog(true);
+    assert.equal(el('festiveErpConfirmModal').style.display, 'none');
+    assert.equal(order1.status, 'RESERVED');
+    // After order1 reserves 6 of SKU-1, only 4 remain for order2 (which needs 5) -> order2 must immediately become unavailable!
+    assert.equal(order2.stockAvailable, false);
+    assert.equal(order2.components[0].available, 4);
+    assert.equal(order2.components[0].diff, -1);
+
+    // 3. Releasing order1 immediately restores Available Physical = 10 for order2
+    c.returnOrderStockDueToCancel('DH-ERP-1');
+    assert.equal(order1.status, 'UNALLOCATED');
+    assert.equal(order2.stockAvailable, true);
+    assert.equal(order2.components[0].available, 10);
+
+    // 4. Export Excel matrix includes ALL products (including SKU-3 with no orders), Opening Stock, Order+Option columns, and Available Physical
+    let capturedSheets = {};
+    let capturedFileName = '';
+    c.XLSX = {
+        utils: {
+            encode_col: (n) => {
+                let s = '';
+                let x = n;
+                do { s = String.fromCharCode(65 + (x % 26)) + s; x = Math.floor(x / 26) - 1; } while (x >= 0);
+                return s;
+            },
+            book_new: () => ({ SheetNames: [], Sheets: {} }),
+            aoa_to_sheet: (aoa) => ({ _aoa: aoa }),
+            book_append_sheet: (wb, ws, name) => { wb.SheetNames.push(name); wb.Sheets[name] = ws; capturedSheets[name] = ws._aoa; }
+        },
+        writeFile: (_wb, fileName) => { capturedFileName = fileName; }
+    };
+
+    c.exportFestiveInventoryAllocationExcel();
+    assert.match(capturedFileName, /^Festive_TonKho_AvailablePhysical_SITE-1_FESTIVE_.*\.xlsx$/);
+    const matrix = capturedSheets.TonKho_DonHamper;
+    assert.ok(Array.isArray(matrix) && matrix.length === 5); // Header + 3 SKUs + Total row
+    const headers = matrix[0];
+    assert.equal(headers[4], 'Tồn đầu (Physical Inventory)');
+    assert.match(headers[5], /SO-ERP-001.*Option A/);
+    assert.match(headers[6], /SO-ERP-001.*Option B/);
+    assert.match(headers[7], /SO-ERP-002.*Option A/);
+    assert.equal(headers[headers.length - 1], 'Tồn đã trừ đơn (Available Physical)');
+
+    // SKU-1: Opening 10, SO-1 Opt A = 4, SO-1 Opt B = 2, SO-2 Opt A = 5 => Available Physical = 10 - 11 = -1
+    const rowSku1 = matrix.find(r => r[1] === 'SKU-1');
+    assert.equal(rowSku1[4], 10);
+    assert.equal(rowSku1[5], 4);
+    assert.equal(rowSku1[6], 2);
+    assert.equal(rowSku1[7], 5);
+    assert.equal(rowSku1[8].v, -1);
+    assert.equal(rowSku1[8].f, 'E2-SUM(F2:H2)');
+
+    // SKU-2: Opening 2, SO-1 Opt A = 5 => Available Physical = 2 - 5 = -3
+    const rowSku2 = matrix.find(r => r[1] === 'SKU-2');
+    assert.equal(rowSku2[4], 2);
+    assert.equal(rowSku2[5], 5);
+    assert.equal(rowSku2[8].v, -3);
+
+    // SKU-3 (no orders): Opening 15 => Available Physical = 15
+    const rowSku3 = matrix.find(r => r[1] === 'SKU-3');
+    assert.equal(rowSku3[4], 15);
+    assert.equal(rowSku3[8].v, 15);
+});
+
+test('Movement Journal SET_ON_HAND (ERP Counting) computes delta from Physical Inventory, subtracts only RESERVED orders (150-80=70), ignores UNALLOCATED, and blocks reducing below reserved', () => {
+    const orders = [
+        {
+            id: 'DH-MJ-RES',
+            orderNumber: 'SO-RES-001',
+            festiveWarehouse: 'SITE-1_FESTIVE',
+            status: 'RESERVED',
+            items: [{ code: 'SKU-100', name: 'Rượu Vang Tết', unit: 'Chai', qty: 80 }]
+        },
+        {
+            id: 'DH-MJ-UNALLOC',
+            orderNumber: 'SO-UNALLOC-002',
+            festiveWarehouse: 'SITE-1_FESTIVE',
+            status: 'UNALLOCATED',
+            items: [{ code: 'SKU-100', name: 'Rượu Vang Tết', unit: 'Chai', qty: 30 }]
+        }
+    ];
+    const { context: c, element: el } = createDashboardContext(
+        { success: true, stores: [{ code: 'S01', name: 'Store 1', festiveWarehouse: 'SITE-1_FESTIVE' }], vouchers: [] },
+        orders,
+        {
+            warehouse: 'SITE-1_FESTIVE',
+            stock: [
+                { code: 'SKU-100', name: 'Rượu Vang Tết', unit: 'Chai', qty: 100, pendingExportQty: 0 },
+                { code: 'SKU-OLD', name: 'Bánh tồn cũ', unit: 'Hộp', qty: 10, pendingExportQty: 0 }
+            ]
+        }
+    );
+    const toasts = [];
+    c.showToast = (message, type) => toasts.push({ message, type });
+
+    // Load orders into reservation state and open Movement Journal (STOCK_ADJUST)
+    c.refreshFestiveWarehouseDashboard();
+    c.openOrderReservationModal('SITE-1_FESTIVE');
+    c.openFestiveMovementJournalForm('STOCK_ADJUST', 'Điều chỉnh kiểm kê', 0);
+    el('festiveMJWarehouseSelect').value = 'SITE-1_FESTIVE';
+
+    // Verify reserved cache ONLY counts RESERVED (80), ignoring UNALLOCATED (30)
+    const resInfo = c.getFestiveMJReservedInfo('SKU-100');
+    assert.equal(resInfo.reservedQty, 80);
+    assert.deepEqual(Array.from(resInfo.orders), ['SO-RES-001']);
+
+    // Paste new counted Physical Inventory = 150 (which already includes the 80 reserved units) with resetMissing=true
+    const count = c.parseAndApplyFestiveMJPastedData('SKU-100\t150', { replace: true, mode: 'SET_ON_HAND', resetMissing: true });
+    assert.equal(count, 2); // SKU-100 (+50) and SKU-OLD (-10)
+    const item100 = c.festiveMJItems.find(it => it.code === 'SKU-100');
+    const itemOld = c.festiveMJItems.find(it => it.code === 'SKU-OLD');
+    // Delta = 150 - 100 = +50 (NOT +150, NOT 150+80=230)
+    assert.equal(item100.onHand, 100);
+    assert.equal(item100.quantity, 50);
+    // Missing SKU-OLD brought to 0 via delta = -10
+    assert.equal(itemOld.onHand, 10);
+    assert.equal(itemOld.quantity, -10);
+
+    // Verify rendered table shows Reserved = 80 and Available Physical After = 150 - 80 = 70
+    const htmlAfter = el('festiveMJItemsTableBody').innerHTML;
+    assert.match(htmlAfter, />\s*80\s*</);
+    assert.match(htmlAfter, />\s*70\s*</);
+    assert.doesNotMatch(htmlAfter, /Lẹm giữ chỗ/);
+
+    // Now simulate reducing Target On-Hand of SKU-100 to 60 (< 80 reserved)
+    const idx100 = c.festiveMJItems.findIndex(it => it.code === 'SKU-100');
+    c.onFestiveMJTargetStockChange(idx100, 60);
+    assert.equal(c.festiveMJItems[idx100].quantity, -40);
+    const htmlViolation = el('festiveMJItemsTableBody').innerHTML;
+    assert.match(htmlViolation, /Lẹm giữ chỗ/);
+    assert.match(htmlViolation, /-20/);
+
+    // Posting must be BLOCKED by ERP Reservation Protection Gate
+    const prevToastCount = toasts.length;
+    const prevVouchersCount = (c.dashboardData && c.dashboardData.vouchers ? c.dashboardData.vouchers.length : 0);
+    c.saveFestiveMovementJournal(false);
+    assert.equal((c.dashboardData && c.dashboardData.vouchers ? c.dashboardData.vouchers.length : 0), prevVouchersCount);
+    assert.ok(toasts.length > prevToastCount);
+    assert.match(toasts[toasts.length - 1].message, /giữ chỗ/);
+});
+
+test('Festive reservation: transfer modal layers above workspace, lazy export voucher populates after Promise resolves, and rapid RELEASE -> RESERVE serializes FIFO', async () => {
+    const viewHtml = fs.readFileSync(path.join(__dirname, '..', 'view_festive_warehouse.html'), 'utf8');
+    const getZ = (id) => {
+        const idx = viewHtml.indexOf(`id="${id}"`);
+        assert.ok(idx >= 0, `Missing #${id}`);
+        const tag = viewHtml.slice(idx, viewHtml.indexOf('>', idx));
+        const m = tag.match(/z-\[(\d+)\]|z-index:\s*(\d+)/i);
+        return m ? Number(m[1] || m[2]) : 0;
+    };
+    assert.ok(getZ('transferStockModal') > getZ('festiveWarehouseWorkspace'), 'transferStockModal must layer above festiveWarehouseWorkspace');
+    assert.ok(getZ('transferStockModal') > getZ('festiveOrderDetailModal'), 'transferStockModal must layer above festiveOrderDetailModal');
+    assert.ok(getZ('festiveOrderDetailModal') > getZ('orderReservationModal'), 'festiveOrderDetailModal must layer above orderReservationModal');
+
+    // Verify css_components.html !important z-index overrides so .modal-overlay (100050 !important) never buries ERP confirm dialog
+    const cssComponents = fs.readFileSync(path.join(__dirname, '..', 'css_components.html'), 'utf8');
+    const getCssZ = (selector) => {
+        const re = new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{[^}]*z-index:\\s*(\\d+)\\s*!important', 'i');
+        const m = cssComponents.match(re);
+        return m ? Number(m[1]) : 0;
+    };
+    assert.ok(getCssZ('#festiveErpConfirmModal') > getCssZ('#festiveOrderDetailModal'), 'festiveErpConfirmModal CSS !important z-index must exceed festiveOrderDetailModal');
+    assert.ok(getCssZ('#festiveErpConfirmModal') > getCssZ('#festiveContractsModal'), 'festiveErpConfirmModal CSS !important z-index must exceed festiveContractsModal');
+    assert.ok(getCssZ('#festiveOrderEditInfoModal') > getCssZ('#festiveOrderDetailModal'), 'festiveOrderEditInfoModal CSS !important z-index must exceed festiveOrderDetailModal');
+
+    const order1 = {
+        id: 'DH-FLOW-1',
+        orderNumber: 'SO-FLOW-001',
+        customer: 'Khách A',
+        festiveWarehouse: 'SITE-1_FESTIVE',
+        status: 'RESERVED',
+        qty: 5,
+        items: [{ code: 'SKU-X', name: 'Hộp quà X', unit: 'PCS', qty: 5, unitPrice: 100000 }]
+    };
+    const order2 = {
+        id: 'DH-FLOW-2',
+        orderNumber: 'SO-FLOW-002',
+        customer: 'Khách B',
+        festiveWarehouse: 'SITE-1_FESTIVE',
+        status: 'UNALLOCATED',
+        qty: 3,
+        items: [{ code: 'SKU-X', name: 'Hộp quà X', unit: 'PCS', qty: 3, unitPrice: 100000 }]
+    };
+
+    const { context: c, element: el } = createDashboardContext(
+        { success: true, stores: [{ code: 'S01', name: 'Store 1', festiveWarehouse: 'SITE-1_FESTIVE' }], vouchers: [] },
+        [order1, order2],
+        { warehouse: 'SITE-1_FESTIVE', stock: [{ code: 'SKU-X', name: 'Hộp quà X', unit: 'PCS', qty: 4, pendingExportQty: 0 }] }
+    );
+
+    // Track serialized GAS updateFestiveOrderStatus calls (override getter on google.script.run)
+    const pendingServerCalls = [];
+    const executedActions = [];
+    const baseRunGetter = Object.getOwnPropertyDescriptor(c.google.script, 'run').get;
+    Object.defineProperty(c.google.script, 'run', {
+        configurable: true,
+        get() {
+            const runner = baseRunGetter.call(this);
+            runner.updateFestiveOrderStatus = function (_tok, payload) {
+                executedActions.push(payload.action);
+                const onSuccess = this.success;
+                pendingServerCalls.push(() => onSuccess && onSuccess({ success: true }));
+            };
+            return runner;
+        }
+    });
+
+    c.openOrderReservationModal('SITE-1_FESTIVE');
+
+    // 1. Rapid RELEASE -> RESERVE on order1 must serialize FIFO (RESERVE waits until RELEASE finishes)
+    c.returnOrderStockDueToCancel('DH-FLOW-1');
+    assert.equal(order1.status, 'UNALLOCATED');
+    assert.deepEqual(executedActions, ['RELEASE']);
+
+    // Immediately click Giữ tồn again (partial stock: needs 5, available 4)
+    c.reserveOrderStock('DH-FLOW-1');
+    assert.equal(el('festiveErpConfirmModal').style.display, 'flex');
+    // Verify Nhu cầu column shows 5 (not 0)
+    assert.match(el('festiveErpConfirmTableBody').innerHTML, />\s*5\s*</);
+    c.closeFestiveErpConfirmDialog(true);
+    assert.equal(order1.status, 'RESERVED');
+    // RESERVE must still be queued until RELEASE completes!
+    assert.deepEqual(executedActions, ['RELEASE']);
+    pendingServerCalls.shift()(); // Finish RELEASE
+    assert.deepEqual(executedActions, ['RELEASE', 'RESERVE']);
+    pendingServerCalls.shift()(); // Finish RESERVE
+
+    // 2. Transfer stock from order1 to order2
+    c.openTransferStockModal('DH-FLOW-1');
+    assert.equal(el('transferStockModal').style.display, 'flex');
+    el('transferTargetOrderSelect').value = 'DH-FLOW-2';
+    c.executeTransferStock();
+    assert.equal(order1.status, 'UNALLOCATED');
+    assert.equal(order2.status, 'RESERVED');
+    assert.equal(el('transferStockModal').style.display, 'none');
+    assert.deepEqual(executedActions, ['RELEASE', 'RESERVE', 'TRANSFER']);
+    pendingServerCalls.shift()();
+
+    // 3. Deduct / Export voucher when openWarehouseVoucherModal is lazy-loaded (returns Promise)
+    const addedRows = [];
+    c.window.openWarehouseVoucherModal = () => Promise.resolve();
+    c.window.addVoucherItemRow = (row) => addedRows.push(row);
+    c.markOrderDepositedAndDeduct('DH-FLOW-2');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(addedRows.length, 1);
+    assert.equal(addedRows[0].code, 'SKU-X');
+    assert.equal(addedRows[0].qty, 3);
 });

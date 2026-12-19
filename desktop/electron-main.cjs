@@ -762,7 +762,7 @@ function registerBridgeHandlers() {
       rpcArgs[1] = hw.webId;
     } else if (cleanMethod === 'loginUser') {
       rpcArgs[2] = hw.webId;
-    } else if (cleanMethod === 'getAllDataForCache') {
+    } else if (['getAllDataForCache', 'getExportSyncState', 'downloadRequiredExport'].includes(cleanMethod)) {
       rpcArgs[0] = hw.webId;
     }
 

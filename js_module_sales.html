@@ -1571,7 +1571,7 @@
         function openSalesReturnsModal() {
             openSalesModal('salesReturnsModal');
             loadSalesReturns();
-            if (isSalesBackendMode()) loadReturnVendorDirectory().catch(() => {});
+            getReturnVendorDirectory();
         }
 
         function loadSalesReturns() {
@@ -1746,7 +1746,7 @@
             document.getElementById('retFormCustomer').replaceChildren(new Option('—', ''));
             const vendorName = document.getElementById('retVendorNameSearch');
             if (vendorName) vendorName.value = '';
-            returnVendorSearchId++;
+            pendingReturnVendorSearch = null;
             setReturnLookupStatus('retVendorStatus', '');
             setReturnLookupStatus('retProductStatus', '');
             const barcodeInput = document.getElementById('retBarcodeInput');
@@ -1842,37 +1842,48 @@
             if (debtEl) debtEl.value = `HM: ${fmtVND(credit)} / Nợ: ${fmtVND(debt)}`;
         }
 
-        let returnVendorSearchId = 0;
         let returnVendorDirectory;
+        let pendingReturnVendorSearch;
 
         function normalizeReturnVendorName(name) {
-            return String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+            return String(name || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
         }
 
-        function loadReturnVendorDirectory() {
-            const token = getSalesSessionToken();
-            if (returnVendorDirectory?.token === token && returnVendorDirectory.expires > Date.now()) {
-                return returnVendorDirectory.promise;
+        function getReturnVendorDirectory() {
+            const products = window.productCache?.length ? window.productCache : window.localProductCache;
+            if (!products?.length) {
+                returnVendorDirectory = null;
+                return null;
             }
-            const directory = {token, expires: Infinity};
-            returnVendorDirectory = directory;
-            directory.promise = new Promise((resolve, reject) => {
-                const fail = err => {
-                    if (returnVendorDirectory === directory) returnVendorDirectory = null;
-                    reject(err);
-                };
-                google.script.run.withSuccessHandler(res => {
-                    if (!res?.success || !Array.isArray(res.data)) { fail(res); return; }
-                    const vendors = res.data.map(vendor => ({
-                        ...vendor, searchName: normalizeReturnVendorName(vendor.name)
-                    }));
-                    const byCode = new Map(vendors.map(vendor => [String(vendor.code).trim().toLowerCase(), vendor]));
-                    directory.expires = Date.now() + 5 * 60 * 1000;
-                    resolve({vendors, byCode});
-                }).withFailureHandler(fail).salesGetReturnVendors(token);
-            });
-            return directory.promise;
+            if (returnVendorDirectory?.products === products && returnVendorDirectory.version === window._productCacheVersion) {
+                return returnVendorDirectory;
+            }
+
+            const byCode = new Map();
+            for (const product of products) {
+                const codes = String(product?.vendorId || product?.vid || '').split(/[,;|\n]/).map(code => code.trim());
+                const name = String(product?.vendorName || product?.vname || '').trim();
+                const names = name.split(/[;|\n]/).map(value => value.trim());
+                codes.forEach((code, index) => {
+                    if (!code || /^(?:null|undefined|n\/?a|-|#n\/a)$/i.test(code)) return;
+                    const key = code.toLowerCase();
+                    const vendorName = codes.length === 1 ? name : names.length === codes.length ? names[index] : '';
+                    const previous = byCode.get(key);
+                    if (!previous || (!previous.searchName && vendorName)) {
+                        byCode.set(key, {code, name: vendorName || code, searchName: normalizeReturnVendorName(vendorName)});
+                    }
+                });
+            }
+            returnVendorDirectory = {products, version: window._productCacheVersion, byCode, vendors: Array.from(byCode.values())};
+            return returnVendorDirectory;
         }
+
+        window.addEventListener('quickapp:masterdata-updated', () => {
+            const pending = pendingReturnVendorSearch;
+            if (!pending) return;
+            const modal = document.getElementById('salesCreateSalesReturnModal');
+            if (modal && !modal.classList.contains('hidden')) lookupSalesReturnCustomerByCode(...pending);
+        });
 
         function setReturnLookupStatus(id, message) {
             const status = document.getElementById(id);
@@ -1884,52 +1895,46 @@
             const query = String(code || '').trim();
             const select = document.getElementById('retFormCustomer');
             const previous = select.selectedOptions[0];
-            const requestId = ++returnVendorSearchId;
-            const current = () => requestId === returnVendorSearchId;
+            pendingReturnVendorSearch = null;
             select.replaceChildren(new Option('—', ''));
             setReturnLookupStatus('retVendorStatus', '');
             if (!query) {
                 onRetCustomerChange();
                 return;
             }
-            if (!isSalesBackendMode()) {
-                setReturnLookupStatus('retVendorStatus', 'Cần kết nối danh mục NCC.');
+
+            const directory = getReturnVendorDirectory();
+            if (!directory) {
+                pendingReturnVendorSearch = [query, byName, reportMissing];
+                setReturnLookupStatus('retVendorStatus', 'Đang chờ cache danh mục sản phẩm.');
                 return;
             }
 
-            const fail = err => {
-                if (current()) setReturnLookupStatus('retVendorStatus', err?.message || 'Không tìm thấy NCC.');
-            };
-            if (returnVendorDirectory?.expires === Infinity || !returnVendorDirectory) {
-                setReturnLookupStatus('retVendorStatus', 'Đang tải danh mục NCC…');
+            const codeMatch = directory.byCode.get(query.toLowerCase());
+            const searchName = byName ? normalizeReturnVendorName(query) : '';
+            const vendors = byName
+                ? directory.vendors.filter(vendor => vendor.searchName.includes(searchName))
+                : codeMatch ? [codeMatch] : [];
+            if (!vendors.length) {
+                if (reportMissing) setReturnLookupStatus('retVendorStatus', 'Không tìm thấy NCC trong cache.');
+                return;
             }
-            loadReturnVendorDirectory().then(directory => {
-                if (!current()) return;
-                const codeMatch = directory.byCode.get(query.toLowerCase());
-                const searchName = byName ? normalizeReturnVendorName(query) : '';
-                const vendors = byName
-                    ? directory.vendors.filter(vendor => vendor.searchName.includes(searchName))
-                    : codeMatch ? [codeMatch] : [];
-                if (!vendors.length) {
-                    if (reportMissing) fail();
-                    else setReturnLookupStatus('retVendorStatus', '');
-                    return;
-                }
-                vendors.forEach(vendor => {
-                    const option = new Option(vendor.name + ' (' + vendor.code + ')', vendor.name);
-                    option.dataset.code = vendor.code;
-                    option.returnPartner = vendor;
-                    select.add(option);
-                });
-                setReturnLookupStatus('retVendorStatus', '');
-                const existing = vendors.findIndex(vendor => vendor.code === previous?.dataset.code);
-                if (vendors.length === 1 || existing >= 0) {
-                    select.selectedIndex = existing >= 0 ? existing + 1 : 1;
-                    onRetCustomerChange();
-                } else {
-                    setReturnLookupStatus('retVendorStatus', 'Chọn một NCC trong danh sách kết quả.');
-                }
-            }).catch(fail);
+            const matches = vendors.slice(0, 30);
+            matches.forEach(vendor => {
+                const option = new Option(vendor.name + ' (' + vendor.code + ')', vendor.name);
+                option.dataset.code = vendor.code;
+                option.returnPartner = vendor;
+                select.add(option);
+            });
+            const existing = matches.findIndex(vendor => vendor.code === previous?.dataset.code);
+            if (vendors.length === 1 || existing >= 0) {
+                select.selectedIndex = existing >= 0 ? existing + 1 : 1;
+                onRetCustomerChange();
+            } else {
+                setReturnLookupStatus('retVendorStatus', vendors.length > matches.length
+                    ? 'Đang hiện 30 kết quả. Nhập thêm tên NCC để thu hẹp.'
+                    : 'Chọn một NCC trong danh sách kết quả.');
+            }
         }
 
         function queueReturnVendorNameSearch(query) {

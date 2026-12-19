@@ -180,6 +180,54 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
       });
     }
 
+    // Admin sends a persistent command to the second machine using the real RPC bridge.
+    async function syncRpc(method, args, token) {
+      const response = await fetch(baseUrl + '/api/rpc/' + method, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', 'X-Session-Token': token,
+          'X-Client-Id': token === token1 ? 'CLT-machine-0001' : 'CLT-machine-0002'
+        },
+        body: JSON.stringify({ args })
+      });
+      const payload = await response.json();
+      assert.equal(payload.ok, true, payload.message);
+      return payload.data;
+    }
+    await storage.saveSheetsBatch(created.tenantId, [{ op: 'upsert', sheetName: 'Export',
+      rows: [['Product Name English', 'Product ID'], ['Tea', 'TEA-1']] }]);
+    for (const visible of [false, true]) {
+      await syncRpc('configureExportSync', [token1, 'aiSet', visible], token1);
+      const remote = await syncRpc('getExportSyncState', [webId2, token2], token2);
+      assert.equal(remote.aiVisible, visible);
+      assert.equal(remote.request, '');
+    }
+    await syncRpc('configureExportSync', [token1, 'always', true], token1);
+    assert.equal((await syncRpc('getExportSyncState', [webId2, token2], token2)).always, true);
+    await syncRpc('configureExportSync', [token1, 'always', false], token1);
+    const sync = await syncRpc('configureExportSync', [token1, 'sync', [webId2]], token1);
+    assert.equal(sync.count, 1);
+    const pending = await syncRpc('getExportSyncState', [webId2, token2], token2);
+    assert.equal(pending.request, sync.version);
+    assert.equal(pending.completed, '');
+    const products = await syncRpc('downloadRequiredExport', [webId2, token2, pending.scope], token2);
+    assert.equal(products[0].i, 'TEA-1');
+    await syncRpc('getExportSyncState', [webId2, token2, pending], token2);
+    const devices = await syncRpc('listQuickappActivations', [token1], token1);
+    assert.equal(devices.records.find(r => r.webId === webId2).exportSync.completed, sync.version);
+    assert.equal(devices.records.find(r => r.webId === webId1).exportSync.request, '');
+
+    const all = await syncRpc('configureExportSync', [token1, 'sync', 'ALL'], token1);
+    assert.equal(all.count, 2);
+    for (const [id,token] of [[webId1,token1],[webId2,token2]]) {
+      const cmd=await syncRpc('getExportSyncState',[id,token],token);
+      assert.equal(cmd.request,all.version);
+      const rows=await syncRpc('downloadRequiredExport',[id,token,cmd.scope],token);
+      assert.equal(rows[0].i,'TEA-1');
+      await syncRpc('getExportSyncState',[id,token,cmd],token);
+    }
+    const report=await syncRpc('listQuickappActivations',[token1],token1);
+    for (const id of [webId1,webId2]) assert.equal(report.records.find(r=>r.webId===id).exportSync.completed,all.version);
     const cfg2Res = await fetch(`${baseUrl}/api/rpc/getSystemConfig`, {
       method: 'POST',
       headers: {

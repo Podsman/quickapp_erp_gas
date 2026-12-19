@@ -14,6 +14,69 @@ const PARTNER_SHEET = 'Partners';             // Sheet CSDL nguồn Đối tác 
 
 const VN_TIMEZONE = "GMT+7"; 
 
+var QUICKAPP_SERVER_BUILD_SIG = 'dev';
+var QUICKAPP_SERVER_BUILD_TIME = '';
+
+/**
+ * Trả về chữ ký phiên bản build mới nhất để các máy trạm đang mở bản cũ tự phát hiện và cập nhật.
+ * Đồng bộ thêm qua ScriptProperties để kể cả máy trạm mở URL deployment cũ cũng nhận biết bản mới nhất.
+ */
+function getClientBuildVersion() {
+  var localSig = String(QUICKAPP_SERVER_BUILD_SIG || 'dev').trim();
+  var localTime = String(QUICKAPP_SERVER_BUILD_TIME || '').trim();
+  var localUrl = '';
+  try {
+    if (typeof ScriptApp !== 'undefined' && ScriptApp && typeof ScriptApp.getService === 'function') {
+      var svcUrl = String(ScriptApp.getService().getUrl() || '').trim();
+      if (/^https:\/\/script\.google\.com\/.*\/exec(?:\?.*)?$/i.test(svcUrl)) {
+        localUrl = svcUrl;
+      }
+    }
+  } catch (e) {}
+
+  var latestSig = localSig;
+  var latestTime = localTime;
+  var latestUrl = localUrl;
+
+  try {
+    if (typeof PropertiesService !== 'undefined' && PropertiesService && typeof PropertiesService.getScriptProperties === 'function') {
+      var props = PropertiesService.getScriptProperties();
+      var storedSig = String(props.getProperty('QUICKAPP_LATEST_BUILD_SIG') || '').trim();
+      var storedTime = String(props.getProperty('QUICKAPP_LATEST_BUILD_TIME') || '').trim();
+      var storedUrl = String(props.getProperty('QUICKAPP_LATEST_DEPLOY_URL') || '').trim();
+
+      if (localSig && localSig !== 'dev' && localTime) {
+        if (!storedTime || localTime > storedTime || (localTime === storedTime && localSig !== storedSig)) {
+          var patch = {
+            QUICKAPP_LATEST_BUILD_SIG: localSig,
+            QUICKAPP_LATEST_BUILD_TIME: localTime
+          };
+          if (localUrl) patch.QUICKAPP_LATEST_DEPLOY_URL = localUrl;
+          props.setProperties(patch, false);
+          latestSig = localSig;
+          latestTime = localTime;
+          latestUrl = localUrl || storedUrl;
+        } else if (storedSig && storedSig !== 'dev') {
+          latestSig = storedSig;
+          latestTime = storedTime;
+          latestUrl = storedUrl || localUrl;
+        }
+      } else if (storedSig && storedSig !== 'dev') {
+        latestSig = storedSig;
+        latestTime = storedTime;
+        latestUrl = storedUrl || localUrl;
+      }
+    }
+  } catch (e) {}
+
+  return {
+    success: true,
+    buildSig: latestSig || 'dev',
+    builtAt: latestTime || '',
+    deployUrl: latestUrl || ''
+  };
+}
+
 function isValidTimeZone_(tz) {
   var raw = String(tz || '').trim();
   if (!raw || raw.toUpperCase() === 'AUTO') return false;
@@ -983,12 +1046,14 @@ function getAllDataForCache(deviceId) {
   return getAllDataForCacheInternal_();
 }
 
-function getAllDataForCacheInternal_() {
+function getAllDataForCacheInternal_(exportOnly) {
   try {
     // 1. Tìm sheet theo tên ưu tiên từ Master Spreadsheet (hỗ trợ CSDL ngoài theo ID)
     const ss = getMasterSpreadsheet();
-    const sheet = getMasterDataSheet_();
-    
+    const sheet = exportOnly ? ss.getSheetByName('Export') : getMasterDataSheet_();
+    if (exportOnly && (!sheet || sheet.getLastRow() < 2)) {
+      throw new Error('Không tìm thấy sheet Export hoặc sheet chưa có dữ liệu.');
+    }
     if (!sheet) {
       Logger.log("getAllDataForCache: getMasterDataSheet_ trả về null");
       throw new Error('Không tìm thấy sheet dữ liệu sản phẩm.');
@@ -9786,13 +9851,13 @@ function getInventoryOnlyLog(token, requestUserStore, forStockTake) {
            if (action === 'IMPORT' || action === 'RETURN' || action === 'NHẬP' || action === 'TRANSFER_IN') {
               stockMap[code].totalImport += qty;
            } 
-           else if (action === 'EXPORT' || action === 'XUẤT' || action === 'TRANSFER_OUT') {
+           else if (action === 'EXPORT' || action === 'XUẤT' || action === 'PXK' || action === 'TRANSFER_OUT') {
               // Nếu đã DONE -> Trừ vào tồn vật lý
               if (status === 'DONE' || status === 'HOÀN THÀNH' || status === 'COMPLETED' || status === 'POSTED') {
                   stockMap[code].totalExportDone += qty;
               } 
               // Nếu PENDING -> Gom vào danh sách chờ xử lý
-              else {
+              else if (!['CANCELLED','CANCELED','VOID'].includes(status)) {
                   var partner = String(row[IDX_PARTNER] || 'Unknown').trim();
                   var dDate = row[IDX_DELIVERY];
                   var deliveryDateStr = "";
@@ -9860,19 +9925,7 @@ function getInventoryOnlyLog(token, requestUserStore, forStockTake) {
       var qty = order.items[code];
       
       // Cập nhật tổng số lượng đang giữ chỗ
-      var stockItem = stockList.find(function(it) { return it.code === code; });
-      if (stockItem) {
-        stockItem.reservedQty += qty;
-      } else { 
-        // Trường hợp hàng trong đơn chờ không có trong master data (lỗi dữ liệu)
-        // Ta vẫn cần tính để biết tổng giữ chỗ
-        var newItem = {
-          code: code, name: '', unit: '',
-          totalImport: 0, totalExportDone: 0, realQty: 0, reservedQty: qty
-        };
-        stockList.push(newItem);
-        if(!availableQtyMap[code]) availableQtyMap[code] = 0;
-      }
+      stockMap[code].reservedQty += qty;
 
       // Trừ lùi vào tồn có thể bán
       if (availableQtyMap[code] !== undefined) {
@@ -9880,6 +9933,26 @@ function getInventoryOnlyLog(token, requestUserStore, forStockTake) {
       }
     }
   });
+
+  if (ss.getSheetByName('FESTIVE_ORDERS') &&
+      (requestedStore === 'ALL' || warehouseIsFestiveWarehouseCode_(requestedStore))) {
+    var stockBySku = new Map(stockList.map(function(item) { return [item.code.toUpperCase(), item]; }));
+    festiveReadReconciledOrders_(actor, requestedStore, logData.slice(1)).forEach(function(order) {
+      Object.keys(order.fulfillment).forEach(function(sku) {
+        var held = order.fulfillment[sku].holdAdjustment;
+        if (!held) return;
+        var item = stockBySku.get(sku);
+        if (!item) {
+          item = { code: sku, name: '', unit: '', totalImport: 0, totalExportDone: 0, realQty: 0, reservedQty: 0 };
+          stockList.push(item);
+          stockBySku.set(sku, item);
+          availableQtyMap[sku] = 0;
+        }
+        item.reservedQty += held;
+        availableQtyMap[item.code] -= held;
+      });
+    });
+  }
 
   // === BƯỚC 5: Gán giá trị tồn cuối cùng (finalQty) vào danh sách ===
   stockList.forEach(function(item) {
@@ -10078,9 +10151,10 @@ function getFestiveInventoryData(token, festiveWarehouse) {
             var itemCode = String(item.code || '').trim().toUpperCase();
             if (!itemCode) return;
             if (!seenStock[itemCode]) {
-              seenStock[itemCode] = { code: item.code, name: item.name, unit: item.unit, qty: 0 };
+              seenStock[itemCode] = { code: item.code, name: item.name, unit: item.unit, qty: 0, pendingExportQty: 0 };
               allStock.push(seenStock[itemCode]);
             }
+            seenStock[itemCode].pendingExportQty += Number(item.pendingExportQty) || 0;
             seenStock[itemCode].qty = (Number(seenStock[itemCode].qty) || 0) + (Number(item.qty) || 0);
           });
         }
@@ -10279,6 +10353,45 @@ function generateNextFestiveOrderNumberFromSheet_(sheet, warehouseCode) {
 function getFestiveOrders(token, festiveWarehouse) {
   try {
     var actor = purchaseRequireActor_(token);
+    return { success: true, orders: festiveReadReconciledOrders_(actor, festiveWarehouse) };
+  } catch (error) {
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function getFestiveReservationSnapshot(token, festiveWarehouse) {
+  var lock = null;
+  var lockAcquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var scope = String(festiveWarehouse || 'ALL').trim().toUpperCase();
+    var warehouses = scope === 'ALL' ? warehouseFestiveMappingsOrEmpty_().filter(function(mapping) {
+      return purchaseBranchAllowed_(actor, mapping.branch);
+    }).map(function(mapping) { return mapping.code; }) : [warehouseResolveAuthorizedFestiveWarehouse_(actor, scope).code];
+    try {
+      lock = LockService.getScriptLock();
+      lockAcquired = lock.tryLock(10000);
+    } catch (lockErr) {
+      lockAcquired = false;
+    }
+    var stocks = {};
+    Array.from(new Set(warehouses)).forEach(function(code) {
+      var list = getSimpleInventoryFromLog(token, code);
+      stocks[code] = Array.isArray(list) ? list : [];
+    });
+    var orders = festiveReadReconciledOrders_(actor, scope);
+    return { success: true, orders: Array.isArray(orders) ? orders : [], stocks: stocks };
+  } catch (err) {
+    Logger.log('getFestiveReservationSnapshot error: ' + err);
+    return { success: false, message: String(err && err.message || err || 'Không tải được dữ liệu tồn kho Festive.') };
+  } finally {
+    if (lockAcquired && lock) {
+      try { lock.releaseLock(); } catch (e) {}
+    }
+  }
+}
+
+function festiveReadReconciledOrders_(actor, festiveWarehouse, ledgerRows) {
     var code = String(festiveWarehouse || '').trim().toUpperCase();
     var authorizedMappings = warehouseFestiveMappingsOrEmpty_().filter(function(item) {
       return purchaseBranchAllowed_(actor, item.branch);
@@ -10348,7 +10461,7 @@ function getFestiveOrders(token, festiveWarehouse) {
           deliveryDate: String(row[19] || row[1] || ''),
           deliveryShift: String(row[20] || '')
         };
-        var normOrderNum = String(orderObj.orderNumber || '').trim().toUpperCase();
+        var normOrderNum = orderWarehouse + '|' + String(orderObj.orderNumber || '').trim().toUpperCase();
         if (!normOrderNum) {
           orders.push(orderObj);
         } else if (orderIndexByNum[normOrderNum] === undefined) {
@@ -10375,11 +10488,143 @@ function getFestiveOrders(token, festiveWarehouse) {
         }
       }
     }
-    return { success: true, orders: orders };
-  } catch (error) {
-    Logger.log('getFestiveOrders error: ' + error);
-    return { success: false, message: String(error && error.message || error) };
+    var ids = new Set();
+    orders.forEach(function(order) {
+      if (ids.has(order.id)) order.id += '-' + order.festiveWarehouse;
+      ids.add(order.id);
+    });
+    var missingItems = new Map();
+    orders.forEach(function(order) {
+      if (!Array.isArray(order.items) || !order.items.length) {
+        order.items = order.components = [];
+        missingItems.set(order.festiveWarehouse + '|' + order.orderNumber.trim().toUpperCase(), order);
+      }
+    });
+    var details = missingItems.size && getPurchaseSpreadsheet_().getSheetByName('FESTIVE_ORDER_ITEMS');
+    if (details) details.getDataRange().getValues().slice(1).forEach(function(row) {
+      var order = missingItems.get(String(row[4]).trim().toUpperCase() + '|' + String(row[0]).trim().toUpperCase());
+      if (!order || !row[5]) return;
+      order.items.push({ code: String(row[5]), name: String(row[6]), unit: String(row[7]),
+        qty: Number(row[8]), unitPrice: Number(row[9]), optionCode: String(row[16] || '') });
+      order.componentsCount = order.items.length;
+    });
+    var ledger = getPurchaseSpreadsheet_().getSheetByName('FestiveWarehouseLog');
+    festiveReconcileOrderExports_(orders, ledgerRows || (ledger ? ledger.getDataRange().getValues().slice(1) : []));
+    return orders;
+}
+
+// Aggregate by warehouse, exact order reference and SKU. An order may contain
+// several options with the same SKU, and several vouchers may fulfil one order.
+function festiveReconcileOrderExports_(orders, rows) {
+  var refs = new Map();
+  var byVoucherLine = new Map();
+  function reference(warehouse, ref, order) {
+    if (!ref) return;
+    var key = warehouse + '|' + String(ref).trim().toUpperCase();
+    if (refs.has(key) && refs.get(key) !== order) refs.set(key, null);
+    else refs.set(key, order);
   }
+  orders.forEach(function(order) {
+    order.fulfillment = {};
+    reference(order.festiveWarehouse, order.orderNumber, order);
+    (Array.isArray(order.items) ? order.items : []).forEach(function(item) {
+      var sku = String(item.code || '').trim().toUpperCase();
+      if (!sku) return;
+      reference(order.festiveWarehouse, item.optionCode, order);
+      var line = order.fulfillment[sku] || (order.fulfillment[sku] = { ordered: 0, posted: 0, pending: 0 });
+      line.ordered += Number(item.qty || item.reqQty) || 0;
+    });
+  });
+  var reversals = [];
+  rows.forEach(function(row) {
+    var warehouse = String(row[7] || '').trim().toUpperCase();
+    var sku = String(row[2] || '').trim().toUpperCase();
+    var action = String(row[1] || '').trim().toUpperCase();
+    var note = String(row[9] || '').trim();
+    var qty = Number(row[5]);
+    if (!(qty > 0)) return;
+    var status = String(row[11] || '').trim().toUpperCase();
+    var done = ['DONE', 'POSTED', 'COMPLETED', 'HOÀN THÀNH'].includes(status);
+    if (action === 'IMPORT' && done && row[13]) {
+      var original = note.match(/\| Đảo chứng từ: ([^|]+?)(?: \||$)/);
+      if (original) reversals.push([warehouse + '|' + original[1].trim() + '|' + sku, qty]);
+    }
+    if (!['EXPORT', 'XUẤT', 'PXK'].includes(action) || ['CANCELLED','CANCELED','VOID'].includes(status)) return;
+    function apply(line, quantity) {
+      if (done) {
+        line.posted += quantity;
+        if (row[13]) {
+          var key = warehouse + '|' + row[13] + '|' + sku;
+          var shares = byVoucherLine.get(key) || [];
+          shares.push({ line: line, quantity: quantity });
+          byVoucherLine.set(key, shares);
+        }
+      } else line.pending += quantity;
+    }
+    // Older FEFO vouchers can allocate one ledger line across multiple lots or orders.
+    var batches = [];
+    var total = 0;
+    var tokens = note.matchAll(/\[\[FEFO:([^\]]+)\]\]/g);
+    for (var token of tokens) {
+      try {
+        var allocation = JSON.parse(decodeURIComponent(token[1]));
+        var source = refs.get(warehouse + '|' + String(allocation.orderNumber).trim().toUpperCase());
+        var amount = Number(allocation.quantity);
+        if (String(allocation.sku).trim().toUpperCase() !== sku ||
+            String(allocation.branch).trim().toUpperCase() !== warehouse || !(amount > 0)) continue;
+        total += amount;
+        if (source && source.fulfillment[sku]) batches.push([source.fulfillment[sku], amount]);
+      } catch (_) {}
+    }
+    if (total > 0 && Math.abs(total - qty) < 0.000001) {
+      batches.forEach(function(batch) { apply(batch[0], batch[1]); });
+      return;
+    }
+    var marker = note.match(/\[\[SO:([^\]]+)\]\]/i);
+    var order;
+    if (marker) {
+      try { order = refs.get(warehouse + '|' + decodeURIComponent(marker[1]).toUpperCase()); } catch (_) {}
+    } else {
+      var parts = note.replace(/^\[[^\]]+\]\s*/, '').split(/\s*\|\s*/);
+      var bracket = note.match(/^\[([^\]]+)\]/);
+      var candidates = [parts[0].split(' - ').pop(), bracket && bracket[1]].concat(parts.slice(1));
+      var matches = new Set();
+      candidates.forEach(function(ref) {
+        var match = ref && refs.get(warehouse + '|' + ref.trim().toUpperCase());
+        if (match) matches.add(match);
+      });
+      if (matches.size === 1) order = matches.values().next().value;
+    }
+    var line = order && order.fulfillment[sku];
+    if (!line) return;
+    apply(line, qty);
+  });
+  reversals.forEach(function(entry) {
+    var shares = byVoucherLine.get(entry[0]) || [];
+    var remaining = entry[1];
+    shares.forEach(function(share) {
+      var restored = Math.min(remaining, share.quantity);
+      if (!restored) return;
+      share.line.reversed = true;
+      share.line.posted -= restored;
+      share.quantity -= restored;
+      remaining -= restored;
+    });
+  });
+  orders.forEach(function(order) {
+    var lines = Object.values(order.fulfillment);
+    var linked = lines.some(function(l) { return l.posted || l.pending || l.reversed; });
+    if (linked && ['RESERVED', 'DEDUCTED'].includes(order.status)) {
+      order.status = lines.every(function(l) { return l.posted >= l.ordered; }) ? 'DEDUCTED' : 'RESERVED';
+    }
+    lines.forEach(function(l) {
+      l.remaining = Math.max(0, l.ordered - l.posted);
+      // The ledger balance already includes pending exports. Replace the linked
+      // pending amount with the unshipped reservation, even for a stale pending row.
+      l.holdAdjustment = ['RESERVED', 'DEDUCTED'].includes(order.status)
+        ? (order.status === 'RESERVED' ? l.remaining : 0) - l.pending : 0;
+    });
+  });
 }
 
 function getFestiveOrderItems(token, orderNumber) {
@@ -13392,7 +13637,8 @@ function updateFestiveOrderStatus(token, payload) {
     var targetRowIdx = -1;
 
     for (var i = 1; i < data.length; i++) {
-      if (String(data[i][0]).trim() === orderNumber) {
+      if (String(data[i][0]).trim() === orderNumber &&
+          (!payload.warehouse || String(data[i][4]).trim().toUpperCase() === String(payload.warehouse).trim().toUpperCase())) {
         targetRowIdx = i + 1;
         break;
       }
@@ -13413,8 +13659,16 @@ function updateFestiveOrderStatus(token, payload) {
       newStatus = 'RESERVED';
       noteMsg = 'Đã giữ chỗ tồn (Allocated)';
     } else if (action === 'DEDUCT') {
-      newStatus = 'DEDUCTED';
-      noteMsg = 'Khách chốt cọc - Đã trừ tồn xuất kho';
+      var scope = warehouseResolveAuthorizedFestiveWarehouse_(actor, data[targetRowIdx - 1][4]).code;
+      var reconciled = festiveReadReconciledOrders_(actor, scope).find(function(order) {
+        return order.orderNumber === orderNumber && order.festiveWarehouse === scope;
+      });
+      var lines = reconciled && Object.values(reconciled.fulfillment);
+      if (!lines || !lines.some(function(line) { return line.posted > 0; })) {
+        throw new Error('VALIDATION: Chưa có phiếu xuất đã ghi sổ liên kết với đơn.');
+      }
+      newStatus = lines.every(function(line) { return line.remaining === 0; }) ? 'DEDUCTED' : 'RESERVED';
+      noteMsg = newStatus === 'DEDUCTED' ? 'Đã xuất đủ hàng' : 'Đã xuất một phần, giữ chỗ số còn lại';
     } else if (action === 'RELEASE' || action === 'CANCEL') {
       newStatus = 'UNALLOCATED';
       noteMsg = 'Khách bỏ đơn - Đã hoàn trả tồn khả dụng';
@@ -13802,14 +14056,15 @@ function getSimpleInventoryFromLog(token, requestUserStore) {
                  code: code,
                  name: row[IDX_NAME],
                  unit: row[IDX_UNIT],
-                 qty: 0
+                 pendingExportQty: 0, qty: 0
                };
              }
 
              // 2. Tính toán cộng trừ
              if (action === 'IMPORT' || action === 'RETURN' || action === 'TRANSFER_IN') {
                 stockMap[code].qty += qty; // Nhập kho -> Cộng
-             } else if (action === 'EXPORT') {
+             } else if (['EXPORT', 'XUẤT', 'PXK'].includes(action) && !['CANCELLED','CANCELED','VOID'].includes(status)) {
+                if (!['DONE','COMPLETED','HOÀN THÀNH','POSTED'].includes(status)) stockMap[code].pendingExportQty += qty;
                 stockMap[code].qty -= qty; // Xuất kho -> Trừ
              } else if (action === 'TRANSFER_OUT' &&
                         (status === 'DONE' || status === 'COMPLETED' || status === 'HOÀN THÀNH' || status === 'POSTED')) {

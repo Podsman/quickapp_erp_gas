@@ -51,6 +51,9 @@ function createScheduleContext() {
                     return {
                         withSuccessHandler(handler) { this.success = handler; return this; },
                         withFailureHandler(handler) { this.failure = handler; return this; },
+                        updateFestiveOrderDelivery(token, payload) {
+                            calls.save = { token, payload, runner: this };
+                        },
                         getHamperSchedule(token, warehouse) {
                             calls.token = token;
                             calls.warehouse = warehouse;
@@ -69,6 +72,30 @@ function createScheduleContext() {
     vm.runInContext(script[1], context);
     return { context, element, calls, appendedRows };
 }
+
+test('reschedule opens above dispatch, retains order identity and sorts only after save', () => {
+    const {context:c,element:el,calls}=createScheduleContext();
+    c.openHamperScheduleModal('HAN_FESTIVE');
+    calls.runner.success(['24','25'].map(day=>({orderNumber:'SO-'+day,date:'2026-12-'+day,
+        festiveWarehouse:'HAN_FESTIVE',status:'PENDING',items:[]})));
+    c.openHamperRescheduleModal(1);
+    assert.match(calls.modalHtml,/id="hamperRescheduleModal"[^>]*z-index:100290;display:flex/);
+    assert.equal(el('hamperRescheduleDate').value,'2026-12-25');
+    el('hamperRescheduleDate').value='2026-12-20';
+    c.saveHamperDeliveryDate();
+    assert.equal(calls.save.payload.orderNumber,'SO-25');
+    assert.equal(calls.save.payload.festiveWarehouse,'HAN_FESTIVE');
+    assert.equal(calls.save.payload.deliveryDate,'2026-12-20');
+    assert.equal(calls.save.payload.action,'RESCHEDULE');
+    calls.save.runner.failure(new Error('Offline'));
+    assert.equal(el('hamperRescheduleError').textContent,'Offline');
+    assert.equal(c.hamper_GlobalData[1].date,'2026-12-25');
+    c.saveHamperDeliveryDate();
+    calls.save.runner.success({success:true});
+    assert.equal(c.hamper_GlobalData[0].orderNumber,'SO-25');
+    assert.equal(c.hamper_GlobalData[0].dateDisplay,'20/12/2026');
+    assert.equal(c.hamper_GlobalData[1].date,'2026-12-24');
+});
 
 test('delivery schedule shows a loading screen and updates KPIs in-place without modal flicker', () => {
     const { context, element, calls } = createScheduleContext();
@@ -320,7 +347,7 @@ test('quotation workspace stays hidden when opening or closing Timeline and Deli
     assert.equal(tlBodyClasses.has('in-fullscreen-erp-modal'), false);
 
     // Verify Delivery Note open/close behavior from Dashboard Hub vs from Timeline
-    const dnMatch = jsSettings.match(/let dnItems = \[\];[\s\S]*?closeExportModal\(\);/);
+    const dnMatch = jsSettings.match(/let dnItems = \[\];[\s\S]*?(?=function toggleDnCompany\()/);
     assert.ok(dnMatch, 'Delivery modal open/close section should exist');
     const dnEls = {
         dashboardHubLayer: { style: { display: 'flex' } },
@@ -335,7 +362,7 @@ test('quotation workspace stays hidden when opening or closing Timeline and Deli
         dnManAmount: { value: '' },
         chkCompany: { checked: false },
         btnSavePrintDelivery: { style: {}, disabled: false, innerHTML: '', classList: { remove() {} } },
-        btnSaveDelivery: { disabled: false, innerHTML: '', classList: { remove() {} } }
+        btnSaveDelivery: { style: {}, disabled: false, innerHTML: '', classList: { remove() {} } }
     };
     let dnHubCloseCalls = 0;
     let dnHubOpenCalls = 0;
@@ -344,7 +371,7 @@ test('quotation workspace stays hidden when opening or closing Timeline and Deli
         Date,
         String,
         Boolean,
-        document: { getElementById: id => dnEls[id] || null },
+        document: { getElementById: id => dnEls[id] || null, querySelector: () => null },
         window: null,
         closeDashboardHub() {
             dnHubCloseCalls += 1;
@@ -358,10 +385,14 @@ test('quotation workspace stays hidden when opening or closing Timeline and Deli
         toggleDnCompany() {},
         SequentialModalManager: { notifyClosed() {} }
     };
+    Object.assign(dnCtx, {tableData:[], toggleDnMode(){}, addDnRow(){}, renderDnTable(){}, updateDnTotals(){}});
+    for (const field of [dnEls.dnCustName,dnEls.dnContact]) field.classList = { remove() {} };
     dnCtx.window = dnCtx;
     vm.createContext(dnCtx);
-    vm.runInContext(`${dnMatch[0]}\n}`, dnCtx);
+    vm.runInContext(`${dnMatch[0]}`, dnCtx);
 
+    dnCtx.loadDeliveryWarehouseOptions_ = () => {};
+    dnCtx.createDeliveryIdempotencyKey_ = () => "test-delivery";
     // Case 1: Opened directly from Dashboard Hub -> closes Hub, keeps posMainWorkspace hidden, restores Hub on close
     dnCtx.openDeliveryModal();
     assert.equal(dnHubCloseCalls, 1);
@@ -398,6 +429,6 @@ test('4 Festive cards live exclusively in Festive Warehouse and Timeline CSS avo
         assert.ok(viewFestive.includes(`id="${cardId}"`), `${cardId} must be present in view_festive_warehouse.html`);
     }
 
-    assert.match(jsFestive, /\['ANALYTICS',\s*'MOVEMENT_JOURNAL',\s*'HAMPER_REVENUE_STATUS',\s*'TIMELINE',\s*'SCHEDULE'\]\.includes\(action\)/);
+    assert.match(jsFestive, /\['ANALYTICS',\s*'MOVEMENT_JOURNAL',\s*(?:'MJ_NEW',\s*)?'HAMPER_REVENUE_STATUS',\s*'TIMELINE',\s*'SCHEDULE'\]\.includes\(action\)/);
     assert.match(jsFestive, /case 'TIMELINE':[\s\S]*?openTimelineDashboard/);
 });

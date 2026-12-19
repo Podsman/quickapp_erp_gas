@@ -476,7 +476,7 @@ var hamper_CurrentDatePreset = 'ALL';
 var hamperScheduleRequestId = 0;
 var hamperScheduleWarehouseScope = '';
 var hamperScheduleLoadStatus = 'ready';
-var hamperRescheduleOrderIndex = -1;
+var hamperRescheduleOrder = null;
 var hamperScheduleModalMounted = false;
 
 function openHamperScheduleModal(festiveWarehouseCode) {
@@ -1078,14 +1078,15 @@ window.openHamperRescheduleModal = function(index) {
         return;
     }
     closeHamperRescheduleModal();
-    hamperRescheduleOrderIndex = Number(index);
+    hamperRescheduleOrder = order;
     document.body.insertAdjacentHTML('beforeend', `
-        <div id="hamperRescheduleModal" class="modal-overlay fixed inset-0 z-[100170] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="hamperRescheduleTitle">
+        <div id="hamperRescheduleModal" style="position:fixed;inset:0;z-index:100290;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.55);padding:16px;overflow:auto" role="dialog" aria-modal="true" aria-labelledby="hamperRescheduleTitle">
             <div class="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
                 <h3 id="hamperRescheduleTitle" class="text-base font-black text-slate-800">${bomEsc_(bomTr_('bom_js_sched_resched_title', 'Cập nhật ngày giao'))}</h3>
                 <p class="mt-1 text-xs text-slate-500">${bomEsc_(bomTr_('bom_js_sched_resched_order_lbl', 'Đơn'))} <span id="hamperRescheduleOrderNumber" class="font-bold"></span></p>
                 <label for="hamperRescheduleDate" class="mt-4 block text-xs font-bold text-slate-600">${bomEsc_(bomTr_('bom_js_sched_resched_new_date', 'Ngày giao mới'))}</label>
-                <input id="hamperRescheduleDate" type="date" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-800">
+                <input id="hamperRescheduleDate" type="date" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-800">
+                <p id="hamperRescheduleError" role="alert" style="color:#b91c1c;font-size:13px"></p>
                 <div class="mt-4 flex justify-end gap-2">
                     <button type="button" onclick="closeHamperRescheduleModal()" class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">${bomEsc_(bomTr_('bom_js_cancel', 'Hủy'))}</button>
                     <button type="button" id="btnSaveHamperDeliveryDate" onclick="saveHamperDeliveryDate()" class="rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700">${bomEsc_(bomTr_('bom_js_sched_btn_save_date', 'Lưu ngày giao'))}</button>
@@ -1095,27 +1096,39 @@ window.openHamperRescheduleModal = function(index) {
     const orderNum = document.getElementById('hamperRescheduleOrderNumber');
     const dateInput = document.getElementById('hamperRescheduleDate');
     if (orderNum) orderNum.textContent = order.orderNumber;
-    if (dateInput) dateInput.value = String(order.date || '').slice(0, 10);
+    if (dateInput) {
+        dateInput.value = String(order.date || '').slice(0, 10);
+        dateInput.focus?.();
+    }
 };
 
 function closeHamperRescheduleModal() {
     const modal = document.getElementById('hamperRescheduleModal');
     if (modal) modal.remove();
-    hamperRescheduleOrderIndex = -1;
+    hamperRescheduleOrder = null;
 }
 
 window.closeHamperRescheduleModal = closeHamperRescheduleModal;
 
 window.saveHamperDeliveryDate = function() {
-    const order = getHamperScheduleOrder(hamperRescheduleOrderIndex);
+    const order = hamperRescheduleOrder;
+    const errorEl = document.getElementById('hamperRescheduleError');
+    if (!order || !hamper_GlobalData.includes(order)) {
+        if (errorEl) errorEl.textContent = 'Danh sách đã thay đổi. Hãy đóng và chọn lại đơn.';
+        return;
+    }
+    if (order._deliveryActionLoading) return;
+    if (errorEl) errorEl.textContent = '';
     const dateInput = document.getElementById('hamperRescheduleDate');
     const deliveryDate = dateInput ? dateInput.value : '';
-    if (!order || !order.orderNumber || !deliveryDate) {
+    if (!order.orderNumber || !deliveryDate || dateInput.validity?.valid === false) {
+        if (errorEl) errorEl.textContent = 'Vui lòng chọn ngày giao hợp lệ.';
         if (typeof showToast === 'function') showToast(bomTr_('bom_js_sched_invalid_date', 'Vui lòng chọn ngày giao hợp lệ.'), 'warning');
         return;
     }
     const token = sessionStorage.getItem('purchaseSession');
     if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+        if (errorEl) errorEl.textContent = 'Cần đăng nhập để cập nhật ngày giao hàng.';
         if (typeof showToast === 'function') showToast(bomTr_('bom_js_sched_need_login_date', 'Cần đăng nhập để cập nhật ngày giao hàng.'), 'error');
         return;
     }
@@ -1136,12 +1149,14 @@ window.saveHamperDeliveryDate = function() {
             order._deliveryActionLoading = '';
             if (!result || !result.success) {
                 renderHamperTablePage();
+                if (errorEl) errorEl.textContent = result?.message || 'Không thể cập nhật ngày giao.';
                 if (typeof showToast === 'function') showToast(result && result.message || bomTr_('bom_js_sched_resched_fail', 'Không thể cập nhật ngày giao.'), 'error');
                 return;
             }
             order.date = deliveryDate;
+            order.deliveryDate = deliveryDate;
             order.dateDisplay = deliveryDate.slice(8, 10) + '/' + deliveryDate.slice(5, 7) + '/' + deliveryDate.slice(0, 4);
-            closeHamperRescheduleModal();
+            if (hamperRescheduleOrder === order) closeHamperRescheduleModal();
             hamper_GlobalData.sort(function(a, b) {
                 return String(a.date || '9999-12-31').localeCompare(String(b.date || '9999-12-31')) ||
                     String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
@@ -1153,6 +1168,7 @@ window.saveHamperDeliveryDate = function() {
             finishAction();
             order._deliveryActionLoading = '';
             renderHamperTablePage();
+            if (errorEl) errorEl.textContent = error?.message || 'Không thể kết nối máy chủ.';
             if (typeof showToast === 'function') showToast(bomTr_('bom_js_sched_resched_err', 'Lỗi cập nhật ngày giao: ') + (error && error.message || error), 'error');
         })
         .updateFestiveOrderDelivery(token, {

@@ -347,6 +347,7 @@ async function build() {
     }
   }
   const lazySig = sigHash.digest('hex').slice(0, 12);
+  const builtAt = new Date().toISOString();
 
   let origTotal = 0;
   let minTotal = 0;
@@ -361,6 +362,10 @@ async function build() {
         '<meta charset="UTF-8">',
         `<meta charset="UTF-8"><meta name="quickapp-build-sig" content="${lazySig}">`
       );
+    } else if (f === 'code.gs') {
+      src = src
+        .replace(/var QUICKAPP_SERVER_BUILD_SIG\s*=\s*['"][^'"]*['"];/, `var QUICKAPP_SERVER_BUILD_SIG = '${lazySig}';`)
+        .replace(/var QUICKAPP_SERVER_BUILD_TIME\s*=\s*['"][^'"]*['"];/, `var QUICKAPP_SERVER_BUILD_TIME = '${builtAt}';`);
     }
     const origBytes = Buffer.byteLength(src, 'utf8');
     origTotal += origBytes;

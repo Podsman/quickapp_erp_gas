@@ -1575,6 +1575,8 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 window.clearBrowserProductCache = clearBrowserProductCache;
 
                 function clearAndReloadMasterData(callback) {
+                    const generation = catalogGeneration;
+                    if (window.exportSyncBusy) return;
                     clearAllCachedStorageExceptWebId();
 
                     var clearIndexedDb = typeof clearProductCacheFromIndexedDB === 'function'
@@ -1625,6 +1627,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         } else if (typeof google !== 'undefined' && google.script && google.script.run) {
                             google.script.run
                                 .withSuccessHandler(function(data) {
+                                    if (generation !== catalogGeneration || window.exportSyncBusy) return;
                                     if (!Array.isArray(data)) {
                                         if (typeof callback === 'function') callback(false, 0, 'Phản hồi Master Data không hợp lệ.');
                                         return;
@@ -1766,6 +1769,28 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     }
                 });
 
+                // Replace only product data. Activation, sessions and offline work stay intact.
+                let catalogGeneration = 0;
+                window.commitRequiredExport = async function (products, stillCurrent) {
+                    if (!Array.isArray(products) || !products.length ||
+                        products.some(p => !p || !String(p.i || '').trim())) {
+                        throw new Error('Sheet Export không có danh mục hợp lệ.');
+                    }
+                    const normalized = normalizeProductCacheRecords(products);
+                    catalogGeneration++;
+                    await writeProductCacheToIndexedDB(normalized);
+                    if (!stillCurrent()) throw new Error('Phiên đăng nhập đã thay đổi.');
+                    ['localProductCache', 'rpos_product_cache', 'quickapp_products_cache',
+                        'masterDataCache', 'master_data_cache'].forEach(key => localStorage.removeItem(key));
+                    localStorage.setItem('quickapp_products_cache_tenant_email',
+                        (localStorage.getItem('quickapp_tenant_email') || '').trim().toLowerCase());
+                    // IndexedDB is authoritative when the product list exceeds localStorage quota.
+                    try { localStorage.setItem('localProductCache', JSON.stringify(normalized)); } catch (e) {}
+                    window.cachedProducts = applyLoadedProductCache(normalized);
+                    updateLoginCacheStatusDisplay(normalized.length, false);
+                    updatePosEmptyState(true);
+                };
+
                 function loadLoginProductCache(tenantMode) {
                     if (tenantMode) {
                         loadDataWithCache(true);
@@ -1775,6 +1800,8 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
 
                 function loadDataWithCache(forceRefresh, onReloadComplete, options) {
+                    const generation = catalogGeneration;
+                    if (window.exportSyncBusy) return;
                     const statusText = document.getElementById('cacheStatusText');
                     const progressBar = document.getElementById('dataLoadBar');
                     const dataStatusLayer = document.getElementById('dataStatus');
@@ -1847,6 +1874,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             google.script.run
                                 .withSuccessHandler((data) => {
                                     window._isFetchingProductCache = false;
+                                    if (generation !== catalogGeneration || window.exportSyncBusy) return;
                                     if (!Array.isArray(data)) {
                                         const error = new Error('Phản hồi danh mục sản phẩm không hợp lệ.');
                                         console.error('Lỗi getAllDataForCache:', error);
@@ -1945,6 +1973,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     }
 
                     readProductCacheFromIndexedDB().then(cached => {
+                        if (generation !== catalogGeneration || window.exportSyncBusy) return;
                         if (Array.isArray(cached) && cached.length > 0) {
                             const normalized = applyLoadedProductCache(cached);
                             if (progressBar) progressBar.style.width = "100%";
@@ -2586,6 +2615,148 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         if (bInput) updatePosEmptyState(!bInput.disabled);
                     } catch (e) { }
                 });
+
+                // ============================================================================
+                // ERP LIVE BUILD VERSION SYNC (Tự động phát hiện bản Web App mới cho mọi máy trạm)
+                // ============================================================================
+                (function initQuickAppVersionSync() {
+                    const POLL_INTERVAL_MS = 90000;
+                    const MIN_CHECK_GAP_MS = 20000;
+                    const SNOOZE_MS = 5 * 60 * 1000;
+                    let _lastCheckAt = 0;
+                    let _checkInFlight = false;
+                    let _snoozedUntil = 0;
+                    let _latestBuildInfo = null;
+
+                    function clearStaleClientCaches() {
+                        try {
+                            if (typeof sessionStorage !== 'undefined' && sessionStorage) {
+                                sessionStorage.removeItem('quickapp_lazy_modal_sig');
+                                Object.keys(LAZY_MODAL_REGISTRY || {}).forEach((k) => {
+                                    try { sessionStorage.removeItem(`quickapp_modal_html_v1_${k}`); } catch (e) {}
+                                });
+                            }
+                        } catch (e) {}
+                        try {
+                            if (typeof window !== 'undefined' && window.indexedDB && typeof window.indexedDB.deleteDatabase === 'function') {
+                                window.indexedDB.deleteDatabase(LAZY_MODAL_IDB_NAME);
+                            }
+                        } catch (e) {}
+                    }
+
+                    function buildFreshReloadUrl(info) {
+                        const rawUrl = info && info.deployUrl ? String(info.deployUrl).trim() : '';
+                        const sig = info && info.buildSig ? encodeURIComponent(String(info.buildSig).trim()) : String(Date.now());
+                        if (/^https:\/\/script\.google\.com\/.*\/exec(?:\?.*)?$/i.test(rawUrl)) {
+                            const sep = rawUrl.indexOf('?') >= 0 ? '&' : '?';
+                            return `${rawUrl}${sep}v=${sig}`;
+                        }
+                        return '';
+                    }
+
+                    function ensureUpdateBanner(clientSig, info) {
+                        if (typeof document === 'undefined' || !document.body) return;
+                        let banner = document.getElementById('quickappVersionUpdateBanner');
+                        if (!banner) {
+                            banner = document.createElement('div');
+                            banner.id = 'quickappVersionUpdateBanner';
+                            banner.setAttribute('role', 'status');
+                            banner.setAttribute('aria-live', 'polite');
+                            banner.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:100450;max-width:min(640px,calc(100vw - 24px));width:max-content;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:14px;padding:12px 16px;box-shadow:0 20px 45px rgba(15,23,42,0.38);display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-family:inherit;';
+                            document.body.appendChild(banner);
+                        }
+                        const serverSig = String(info && info.buildSig || '').trim();
+                        banner.innerHTML =
+                            '<div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 260px;">' +
+                                '<div style="width:34px;height:34px;border-radius:10px;background:#059669;color:#ffffff;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px;"><i class="fa-solid fa-arrows-rotate"></i></div>' +
+                                '<div style="min-width:0;">' +
+                                    '<div style="font-size:13px;font-weight:800;line-height:1.25;color:#ffffff;">Phiên bản hệ thống mới đã sẵn sàng</div>' +
+                                    '<div style="font-size:11px;color:#cbd5e1;margin-top:2px;font-family:ui-monospace,monospace;">' +
+                                        'Máy trạm: ' + String(clientSig || '').replace(/</g, '&lt;') + ' → Bản mới: ' + serverSig.replace(/</g, '&lt;') +
+                                    '</div>' +
+                                '</div>' +
+                            '</div>' +
+                            '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0;margin-left:auto;">' +
+                                '<button type="button" onclick="window.dismissQuickAppVersionBanner()" style="padding:7px 12px;border-radius:10px;border:1px solid #475569;background:transparent;color:#cbd5e1;font-size:12px;font-weight:700;cursor:pointer;">Để sau</button>' +
+                                '<button type="button" onclick="window.applyQuickAppClientUpdate()" style="padding:7px 14px;border-radius:10px;border:1px solid #10b981;background:#059669;color:#ffffff;font-size:12px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:6px;"><i class="fa-solid fa-rotate"></i><span>Cập nhật ngay</span></button>' +
+                            '</div>';
+                        banner.style.display = 'flex';
+                    }
+
+                    window.dismissQuickAppVersionBanner = function () {
+                        _snoozedUntil = Date.now() + SNOOZE_MS;
+                        const banner = document.getElementById('quickappVersionUpdateBanner');
+                        if (banner) banner.style.display = 'none';
+                    };
+
+                    window.applyQuickAppClientUpdate = function () {
+                        clearStaleClientCaches();
+                        const freshUrl = buildFreshReloadUrl(_latestBuildInfo);
+                        if (freshUrl) {
+                            try {
+                                const opened = window.open(freshUrl, '_top');
+                                if (opened) return;
+                            } catch (e) {}
+                            try {
+                                const a = document.createElement('a');
+                                a.href = freshUrl;
+                                a.target = '_top';
+                                a.rel = 'noopener';
+                                document.body.appendChild(a);
+                                a.click();
+                                return;
+                            } catch (e) {}
+                        }
+                        try { window.location.reload(); } catch (e) {}
+                    };
+
+                    window.checkQuickAppClientVersion = function (force) {
+                        const clientSig = getLazyBuildSignature();
+                        if (!clientSig || clientSig === 'dev') return;
+                        if (_checkInFlight) return;
+                        const now = Date.now();
+                        if (!force && now - _lastCheckAt < MIN_CHECK_GAP_MS) return;
+                        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+                        if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.getClientBuildVersion !== 'function') return;
+
+                        _checkInFlight = true;
+                        _lastCheckAt = now;
+                        try {
+                            google.script.run
+                                .withSuccessHandler(function (res) {
+                                    _checkInFlight = false;
+                                    if (!res || !res.success) return;
+                                    const serverSig = String(res.buildSig || '').trim();
+                                    if (!serverSig || serverSig === 'dev' || serverSig === clientSig) return;
+                                    _latestBuildInfo = res;
+                                    if (force || Date.now() >= _snoozedUntil) {
+                                        ensureUpdateBanner(clientSig, res);
+                                    }
+                                })
+                                .withFailureHandler(function () {
+                                    _checkInFlight = false;
+                                })
+                                .getClientBuildVersion();
+                        } catch (e) {
+                            _checkInFlight = false;
+                        }
+                    };
+
+                    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+                        const initialSig = getLazyBuildSignature();
+                        if (initialSig && initialSig !== 'dev') {
+                            setInterval(function () {
+                                if (!document.hidden) window.checkQuickAppClientVersion(false);
+                            }, POLL_INTERVAL_MS);
+                            document.addEventListener('visibilitychange', function () {
+                                if (!document.hidden) window.checkQuickAppClientVersion(false);
+                            });
+                            setTimeout(function () {
+                                window.checkQuickAppClientVersion(false);
+                            }, 15000);
+                        }
+                    }
+                })();
 
                 //# sourceURL=js_core.js
 </script>

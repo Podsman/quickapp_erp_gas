@@ -305,6 +305,22 @@ test('Festive dashboard reads mapped stores and only returns vouchers in the act
     assert.equal(result.summary.exports, 0);
 });
 
+test('Festive store RPC enforces account scope independently and dashboard serializes nested dates', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Festive Warehouse']);
+    config.appendRow(['One', 'S01', 'W1', 'Site1', 'W1_FESTIVE']);
+    config.appendRow(['Two', 'S02', 'W2', 'Site2', 'W2_FESTIVE']);
+    const token = session(context, 'warehouse');
+    const date = new Date('2026-12-16T17:00:00Z');
+    context.getWarehouseVouchersList = () => [{ id: 'v', sourceWarehouse: 'W1_FESTIVE', date, items: [{ expiry: date }] }];
+    assert.equal(context.getFestiveWarehouseStores('bad').success, false);
+    assert.deepEqual(Array.from(context.getFestiveWarehouseStores(token).stores, s => s.code), ['S01']);
+    const dashboard = context.getFestiveWarehouseDashboard(token);
+    assert.equal(dashboard.vouchers[0].items[0].expiry, date.toISOString());
+    assert.equal(typeof dashboard.vouchers[0].date, 'string');
+});
+
 test('Festive dashboard auto-provisions missing Festive Warehouse column for 4-column Config_Warehouse', () => {
     const { context, spreadsheet } = createHarness();
     const config = spreadsheet.insertSheet('Config_Warehouse');
@@ -561,7 +577,7 @@ test('Festive modules use scoped server APIs for BOM, inventory, delivery, and s
     assert.match(warehouse, /function createFestiveHamperAssemblyVoucher\(token, festiveWarehouse, parentCode, assembleQuantity\)/);
     assert.match(festiveUi, /openWarehouseVoucherListView\(action, selectedWarehouse \|\| 'ALL', true\)/);
     assert.match(bomUi, /runner\.getFestiveBOMList\(token, currentBOMWarehouseScope\)/);
-    assert.match(deliveryUi, /saveRunner\.saveFestiveDeliveryNote\(sessionStorage\.getItem\('purchaseSession'\), data\)/);
+    assert.match(deliveryUi, /const token = sessionStorage\.getItem\('purchaseSession'\);[\s\S]{0,1800}saveRunner\.saveFestiveDeliveryNote\(token, data\)/);
 });
 
 test('getWarehouseVouchersList successfully retrieves PNK goods receipt notes for branch RGSTBP and global admin', () => {
@@ -630,4 +646,312 @@ test('getWarehouseVouchersList successfully retrieves PNK goods receipt notes fo
     });
     assert.equal(filtered.length, 1);
     assert.equal(filtered[0].voucherNumber, 'PNK-20261101-001');
+});
+test('25,000 Festive movement lines save, post, and replay without duplicate ledger entries', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    const admin = session(context, 'admin');
+    context.setupPurchaseBackend(admin);
+    context.setupWarehouseVoucherBackend(admin);
+    const items = Array.from({ length: 25000 }, (_, i) => ({
+        code: 'SKU-' + i, name: 'Product ' + i, quantity: i % 2 ? -2 : 3
+    }));
+    const payload = voucherPayload({ action: 'MOVEMENT_JOURNAL', warehouseProfile: 'FESTIVE',
+        warehouse: 'SITE-1_FESTIVE', voucherNumber: 'MJ-25000', items });
+    const saveKey = newKey();
+    const saved = saveDraft(context, 'warehouse', payload, saveKey);
+    assert.equal(saved.success, true, saved.message);
+    assert.equal(saved.data.items.length, 25000);
+    const postKey = newKey();
+    const posted = transition(context, 'warehouse', saved.data, 'POST', postKey);
+    assert.equal(posted.success, true, posted.message);
+    assert.deepEqual(JSON.parse(JSON.stringify(transition(context, 'warehouse', saved.data, 'POST', postKey).data)), JSON.parse(JSON.stringify(posted.data)));
+    assert.deepEqual(JSON.parse(JSON.stringify(saveDraft(context, 'warehouse', payload, saveKey).data)), JSON.parse(JSON.stringify(saved.data)));
+    const ledger = spreadsheet.getSheetByName('FestiveWarehouseLog').values.slice(1);
+    assert.equal(ledger.length, 25000);
+    assert.equal(ledger.filter(row => row[1] === 'EXPORT').length, 12500);
+    for (const sheet of spreadsheet.sheets.values()) {
+        for (const row of sheet.values) assert.ok(row.every(value => String(value).length <= 50000));
+    }
+    const headers = spreadsheet.getSheetByName('WarehouseVouchers').values;
+    headers[1][headers[0].indexOf('VoucherDate')] = new Date(2026, 9, 26);
+    const dashboard = context.getFestiveWarehouseDashboard(admin);
+    assert.equal(dashboard.success, true);
+    assert.equal(dashboard.vouchers[0].date, '2026-10-26');
+});
+test('stocktake posts only the variance while 500 pending allocations and later shipments survive', () => {
+    const { context, spreadsheet } = createHarness();
+    const admin = session(context, 'admin');
+    context.setupPurchaseBackend(admin);
+    context.setupWarehouseVoucherBackend(admin);
+    const ledger = spreadsheet.getSheetByName('WarehouseLog');
+    function entry(action, qty, status, order) {
+        ledger.appendRow(['2026-10-26', action, 'SKU-1', 'Item', 'PCS', qty, 'warehouse', 'S01', order, '', '2026-10-26', status, '']);
+    }
+    entry('IMPORT', 1200, 'DONE', '');
+    entry('EXPORT', 200, 'DONE', 'earlier');
+    for (let i = 0; i < 500; i++) entry('EXPORT', 1, 'PENDING', 'order-' + i);
+    const stocktake = context.warehouseVoucherStartStockTake(admin, {
+        branch: 'S01', date: '2026-10-26', idempotencyKey: newKey()
+    });
+    assert.equal(stocktake.success, true, stocktake.message);
+    const line = stocktake.data.items[0];
+    assert.equal(line.snapshotQty, 1000);
+    entry('EXPORT', 30, 'DONE', 'later');
+    const submitted = context.warehouseVoucherSubmitStockTake(admin, {
+        voucherId: stocktake.data.id, expectedVersion: stocktake.data.version,
+        items: [{ lineId: line.lineId, actualQty: 980 }], idempotencyKey: newKey()
+    });
+    assert.equal(submitted.success, true, submitted.message);
+    const approved = transition(context, 'manager-a', submitted.data, 'APPROVE', newKey());
+    assert.equal(approved.success, true, approved.message);
+    const [stock] = context.getInventoryOnlyLog(admin, 'S01', false);
+    assert.deepEqual([stock.realQty, stock.reservedQty, stock.finalQty], [950, 500, 450]);
+});
+
+test('a warehouse with 25,000 SKUs opens, replays and posts a stocktake', () => {
+    const { context } = createHarness();
+    const admin = session(context, 'admin');
+    context.setupPurchaseBackend(admin);
+    context.setupWarehouseVoucherBackend(admin);
+    context.getInventoryForStockTake = () => Array.from({ length: 25000 }, (_, i) => ({ code: 'SKU-' + i, realQty: 3 }));
+    const request = { branch: 'S01', date: '2026-10-26', idempotencyKey: newKey() };
+    const snapshot = context.warehouseVoucherStartStockTake(admin, request);
+    assert.equal(snapshot.success, true, snapshot.message);
+    assert.equal(snapshot.data.items.length, 25000);
+    const replay = context.warehouseVoucherStartStockTake(admin, request);
+    assert.equal(replay.data.id, snapshot.data.id);
+    assert.equal(replay.data.items[24999].lineId, snapshot.data.items[24999].lineId);
+    const submitted = context.warehouseVoucherSubmitStockTake(admin, {
+        voucherId: snapshot.data.id, expectedVersion: snapshot.data.version, idempotencyKey: newKey(),
+        items: snapshot.data.items.map((line, i) => ({ lineId: line.lineId, actualQty: i % 2 ? 4 : 2 }))
+    });
+    assert.equal(submitted.success, true, submitted.message);
+    const posted = transition(context, 'manager-a', submitted.data, 'APPROVE', newKey());
+    assert.equal(posted.success, true, posted.message);
+    assert.equal(posted.data.items.length, 25000);
+});
+test('500 historical reservations reconcile partial shipments, stale pending rows and stocktake in one warehouse', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    const wh = 'SITE-1_FESTIVE';
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', wh]);
+    const admin = session(context, 'admin');
+    context.setupPurchaseBackend(admin);
+    context.setupWarehouseVoucherBackend(admin);
+    const orders = spreadsheet.insertSheet('FESTIVE_ORDERS');
+    orders.appendRow(Array.from({ length: 21 }, (_, i) => 'col' + i));
+    for (let i = 0; i < 500; i++) {
+        orders.appendRow(['SO-' + i, '', '', '', wh, 10, '', '', i === 1 ? 'DEDUCTED' : 'RESERVED',
+            JSON.stringify([{ code: 'A', qty: 6 }, { code: 'A', qty: 4 }])]);
+    }
+    const log = spreadsheet.getSheetByName('FestiveWarehouseLog');
+    function row(action, qty, note, status) {
+        log.appendRow(['2026-10-26', action, 'A', 'Apple', 'PCS', qty, 'admin', wh, '', note, '2026-10-26', status]);
+    }
+    row('IMPORT', 6000, '', 'DONE');
+    row('EXPORT', 10, '[PX-1] Sell - SO-1', 'PENDING');
+    row('EXPORT', 4, '[PX-2] Sell - SO-1 | SO-1', 'DONE');
+    row('EXPORT', 10, '[PX-3] Sell - SO-11', 'DONE');
+    row('EXPORT', 2, '[PX-4] Unknown order', 'PENDING');
+    const read = () => context.getInventoryOnlyLog(admin, wh, false)[0];
+    assert.deepEqual([read().realQty, read().reservedQty, read().finalQty], [5986, 4988, 998]);
+    const overview = context.getFestiveReservationSnapshot(admin, wh);
+    assert.equal(overview.success, true);
+    assert.equal(overview.orders.length, 500);
+    assert.equal(overview.stocks[wh][0].pendingExportQty, 12);
+    const old = overview.orders.find(o => o.orderNumber === 'SO-1');
+    assert.equal(old.status, 'RESERVED');
+    assert.equal(old.fulfillment.A.remaining, 6);
+    assert.equal(old.fulfillment.A.holdAdjustment, -4);
+    const snapshot = context.warehouseVoucherStartStockTake(admin, { branch: wh, date: '2026-10-26', idempotencyKey: newKey() });
+    assert.equal(snapshot.data.items[0].snapshotQty, 5986);
+    const submitted = context.warehouseVoucherSubmitStockTake(admin, { voucherId: snapshot.data.id,
+        expectedVersion: snapshot.data.version, idempotencyKey: newKey(), items: [{ lineId: snapshot.data.items[0].lineId, actualQty: 5976 }] });
+    assert.equal(transition(context, 'manager-a', submitted.data, 'APPROVE', newKey()).success, true);
+    assert.deepEqual([read().realQty, read().reservedQty, read().finalQty], [5976, 4988, 988]);
+    const exportDraft = (num, qty) => saveDraft(context, 'warehouse', voucherPayload({ voucherNumber: num, warehouse: wh,
+        action: 'EXPORT', reason: 'Sale [[SO:SO-2]]', items: [{ code: 'A', name: 'Apple', quantity: qty }] })).data;
+    const first = exportDraft('PX-FIRST', 6);
+    const stale = exportDraft('PX-STALE', 8);
+    assert.equal(transition(context, 'warehouse', first, 'POST', newKey()).success, true);
+    assert.equal(context.updateFestiveOrderStatus(admin, { action: 'DEDUCT', orderNumber: 'SO-2' }).status, 'RESERVED');
+    assert.equal(transition(context, 'warehouse', stale, 'POST', newKey()).success, false);
+    assert.equal(transition(context, 'warehouse', exportDraft('PX-LAST', 4), 'POST', newKey()).success, true);
+    assert.equal(context.updateFestiveOrderStatus(admin, { action: 'DEDUCT', orderNumber: 'SO-2' }).status, 'DEDUCTED');
+    assert.deepEqual([read().realQty, read().reservedQty, read().finalQty], [5966, 4978, 988]);
+});
+test('legacy FEFO allocations, exact option references, and a reversal stay scoped to order and warehouse', () => {
+    const { context } = createHarness();
+    const order = (orderNumber, wh) => ({ festiveWarehouse: wh, orderNumber, status: 'RESERVED',
+        items: [{ code: 'A', optionCode: orderNumber + 'A', qty: 10 }] });
+    const orders = [order('SO-1', 'F1'), order('SO-11', 'F1'), order('SO-1', 'F2')];
+    function ledger(action, qty, note, wh, id) {
+        return ['', action, 'A', '', '', qty, '', wh, '', note, '', 'DONE', '', id];
+    }
+    const fefo = (number, quantity) => '[[FEFO:' + encodeURIComponent(JSON.stringify({
+        branch: 'F1', orderNumber: number, sku: 'A', quantity
+    })) + ']]';
+    const rows = [ledger('EXPORT', 7, '[PX1] ' + fefo('SO-1', 3) + ' ' + fefo('SO-11', 4), 'F1', 'PX1-ID'),
+        ledger('IMPORT', 7, '[REV1] Đảo chứng từ PX1 | Đảo chứng từ: PX1-ID', 'F1', 'REV-ID'),
+        ledger('EXPORT', 2, '[PX2] Sale | SO-11A', 'F1', 'PX2-ID'),
+        ledger('EXPORT', 8, '[PX3] Sale - SO-1', 'F2', 'PX3-ID'),
+        ledger('EXPORT', 1, '[PX4] Sale - SO-111', 'F1', 'PX4-ID')];
+    context.festiveReconcileOrderExports_(orders, rows);
+    assert.deepEqual(orders.map(o => o.fulfillment.A.remaining), [10, 8, 2]);
+});
+
+test('Movement bulk purge preflights scope and versions, deletes related rows only by ID', () => {
+    const {context:c, spreadsheet:ss} = createHarness();
+    const config=ss.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store','Dept','Warehouse','Site','Festive Warehouse']);
+    config.appendRow(['One','S01','W1','S1','W1_FESTIVE']);
+    config.appendRow(['Two','S02','W2','S2','W2_FESTIVE']);
+    const admin=session(c,'admin'), user=session(c,'warehouse');
+    assert.equal(c.setupPurchaseBackend(admin).success,true);
+    function create(n,wh,who) {
+        const res=saveDraft(c,who,voucherPayload({action:'MOVEMENT_JOURNAL',warehouse:wh,warehouseProfile:'FESTIVE',
+            voucherNumber:'MJADD-'+n,reason:'[ADD_STOCK] Test'}));
+        assert.equal(res.success,true,res.message);
+        return res.data;
+    }
+    const first=create('001','W1_FESTIVE','warehouse');
+    const second=create('002','W2_FESTIVE','admin');
+    const kept=create('003','W1_FESTIVE','warehouse');
+    const remove=(token,...items)=>c.deleteFestiveMovementVouchers(token,items.map(v=>({id:v.id,version:v.version})));
+    assert.equal(remove(user,first,second).success,false);
+    assert.equal(remove(admin,first,{...second,version:99}).success,false);
+    assert.equal(remove(admin,first,first).success,false);
+    assert.equal(ss.getSheetByName('WarehouseVouchers').getLastRow(),4);
+    const posted=transition(c,'warehouse',first,'POST');
+    assert.equal(posted.success,true,posted.message);
+    const current=c.getFestiveWarehouseDashboard(admin).vouchers.find(v=>v.id===first.id);
+    assert.ok(current && current.canDelete && !current.canEdit);
+    assert.equal(remove(user,current).success,false);
+    const log=ss.getSheetByName('FestiveWarehouseLog');
+    assert.ok(log.values.some(row=>row[13]===first.id));
+    log.appendRow(['','IMPORT','SKU','','',1,'','W1_FESTIVE','','[MJADD-001] unrelated','','','',kept.id]);
+    const allocations=c.fefoAllocationsSheet_(ss,true);
+    allocations.appendRow([first.id]);
+    allocations.appendRow([kept.id]);
+    const result=remove(admin,current,second);
+    assert.equal(result.success,true,result.message);
+    assert.equal(result.count,2);
+    for(const [name,col] of [['WarehouseVouchers',1],['WarehouseVoucherLines',1],['WarehouseVoucherOperations',6],
+        ['WarehouseVoucherAudit',2],['FestiveWarehouseLog',13],['FEFO_Allocations',0]]) {
+        const ids=ss.getSheetByName(name).values.slice(1).map(row=>row[col]);
+        assert.ok(ids.includes(kept.id),name);
+        assert.ok(!ids.includes(first.id)&&!ids.includes(second.id),name);
+    }
+});
+
+async function runMovementWorkflow(bulk) {
+    const src = fs.readFileSync(path.join(__dirname,'festive_warehouse_ui.test.js'),'utf8');
+    const createUi = vm.runInNewContext(src.slice(src.indexOf('function readScript'),src.indexOf("test('Festive dashboard loads")) +
+        '\ncreateDashboardContext', {vm,fs,path,root:path.join(__dirname,'..'),console,assert});
+    const {context:server,spreadsheet:ss}=createHarness();
+    const config=ss.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store','Dept','Warehouse','Site','Festive Warehouse']);
+    config.appendRow(['Store 1','S01','WH1','SITE1','WH1_FESTIVE']);
+    const token=session(server,'admin');
+    assert.ok(server.setupPurchaseBackend(token).success);
+    const {context:ui,element:el}=createUi({});
+    ui.crypto=crypto;
+    ui.sessionStorage.getItem=()=>token;
+    ui.confirm=()=>true;
+    ui.google.script={get run() {
+        const runner={withSuccessHandler(fn){this.ok=fn; return this;},withFailureHandler(fn){this.fail=fn;return this;}};
+        for (const name of ['getFestiveWarehouseDashboard','warehouseSaveVoucher','warehouseVoucherTransition','deleteFestiveMovementVouchers']) {
+            runner[name]=function(...args) {
+                assert.equal(args[0],token);
+                const result=server[name](...args);
+                assert.equal(result.success,true,name+' '+result.message);
+                this.ok(JSON.parse(JSON.stringify(result)));
+            };
+        }
+        return runner;
+    }};
+    ui.refreshFestiveWarehouseDashboard();
+    ui.launchFestiveWarehouseAction('MOVEMENT_JOURNAL');
+    const click=(mj,index=0)=>el('mjHistory').onclick({target:{closest:()=>({dataset:{mj,index}})}});
+    await click('new');
+    ui.openFestiveMovementJournalForm('STOCK_ADJUST','Điều chỉnh kiểm kê',0);
+    el('festiveMJNote').value='Kiểm quầy';
+    ui.festiveMJItems=[{code:'A',name:'A',unit:'PCS',quantity:7},{code:'B',name:'B',unit:'PCS',quantity:-2}];
+    if (bulk) {
+        const pasted = Array.from({length:1001},(_,i)=>(i+1)+'\tSKU-'+i+'\t2').join('\n');
+        assert.equal(ui.parseAndApplyFestiveMJPastedData(pasted,{replace:true,autoSign:false}),1001);
+        ui.changeFestiveMJPage(10);
+        ui.onFestiveMJItemQtyChange(1000,9);
+    }
+    ui.saveFestiveMovementJournal(true);
+    assert.equal(ui.dashboardData.vouchers.length,1);
+    const id=ui.dashboardData.vouchers[0].id;
+    await click('edit');
+    if (bulk) {
+        assert.equal(ui.festiveMJItems.length,1001);
+        assert.equal(ui.festiveMJItems[1000].quantity,9);
+    } else assert.equal(ui.festiveMJItems[1].quantity,-2);
+    ui.festiveMJItems[0].quantity=8;
+    ui.saveFestiveMovementJournal(false);
+    assert.equal(ui.dashboardData.vouchers.length,1);
+    const posted=ui.dashboardData.vouchers[0];
+    assert.equal(posted.id,id);
+    assert.equal(posted.status,'POSTED');
+    assert.match(posted.reason,/Kiểm quầy/);
+    const ledger=ss.getSheetByName('FestiveWarehouseLog').values.slice(1);
+    if (bulk) {
+        assert.equal(ledger.length,1001);
+        assert.equal(ledger[0][5],8);
+        assert.equal(ledger[1000][5],9);
+        assert.ok(ledger.every(row=>row[13]===id));
+    } else assert.deepEqual(ledger.map(row=>[row[1],row[5]]),[['IMPORT',8],['EXPORT',2]]);
+    await click('remove');
+    if (el('festiveErpConfirmModal').style.display === 'flex' && typeof ui.closeFestiveErpConfirmDialog === 'function') {
+        ui.closeFestiveErpConfirmDialog(true);
+    }
+    assert.equal(ui.dashboardData.vouchers.length,0);
+    assert.equal(ss.getSheetByName('FestiveWarehouseLog').getLastRow(),1);
+}
+test('Festive Movement UI creates, edits, posts and deletes the same MJ through the server', () => runMovementWorkflow(false));
+test('Festive Movement UI saves all 1,001 pasted rows across pages and posts one edited journal', () => runMovementWorkflow(true));
+
+test('MJ boundary: 1,001 positive lines grow the sheets, save and post once; limits stay scoped', () => {
+    const {context:c, spreadsheet:ss} = createHarness();
+    const config=ss.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store','Dept','Warehouse','Site','Festive Warehouse']);
+    config.appendRow(['One','S01','WH1','SITE1','WH1_FESTIVE']);
+    const token=session(c,'admin');
+    c.setupPurchaseBackend(token);
+    c.setupWarehouseVoucherBackend(token);
+    const items=Array.from({length:1001},(_,i)=>({
+        code:'SKU-'+i,name:'Nước khoáng '+i,quantity:i+1,unit:'PCS',note:'Lô thử'
+    }));
+    for (const name of ['WarehouseVoucherLines','FestiveWarehouseLog']) {
+        const sheet=ss.getSheetByName(name);
+        let capacity=1000;
+        sheet.getMaxRows=()=>capacity;
+        sheet.insertRowsAfter=(start,count)=>{assert.equal(start,capacity);capacity+=count;};
+    }
+    const payload=voucherPayload({action:'MOVEMENT_JOURNAL',warehouseProfile:'FESTIVE',
+        warehouse:'WH1_FESTIVE',voucherNumber:'MJADD-1001',items});
+    const saved=saveDraft(c,'warehouse',payload);
+    assert.equal(saved.success,true,saved.message);
+    assert.equal(saved.data.items.length,1001);
+    assert.equal(new Set(saved.data.items.map(l=>l.lineId)).size,1001);
+    const key=newKey();
+    for (let n=0;n<2;n++) {
+        const posted=transition(c,'warehouse',saved.data,'POST',key);
+        assert.equal(posted.success,true,posted.message);
+    }
+    const rows=ss.getSheetByName('FestiveWarehouseLog').values.slice(1);
+    assert.equal(rows.length,1001);
+    assert.equal(rows.reduce((sum,row)=>sum+row[5],0),501501);
+    assert.ok(rows.every(row=>row[1]==='IMPORT' && row[13]===saved.data.id));
+    for(const name of ['WarehouseVoucherLines','FestiveWarehouseLog']) assert.equal(ss.getSheetByName(name).getMaxRows(),1002);
+    assert.throws(()=>c.warehouseVoucherNormalizeLines_('IMPORT',items),/1000/);
+    assert.throws(()=>c.warehouseVoucherNormalizeLines_('MOVEMENT_JOURNAL',Array(25001)),/25000/);
 });

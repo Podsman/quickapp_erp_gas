@@ -970,10 +970,107 @@ function saveWebIdStoreSettings(token, deviceId, store, hiddenAccounts) {
   }
 }
 
-function listQuickappActivations(token) {
-  if (typeof userAccessRequireAdmin_ === 'function') {
-    userAccessRequireAdmin_(token, { allowExpiredActivation: true });
+// A command stays pending across restarts until this WebID commits the new catalog.
+function exportSyncPrefix_(tenantId) {
+  return 'EXPORT_SYNC:' + (tenantId || 'default') + ':';
+}
+
+function exportSyncState_(props, prefix, id) {
+  var request = props.getProperty(prefix + 'request:' + id) || '';
+  var receipt = JSON.parse(props.getProperty(prefix + 'done:' + id) || '{}');
+  return {
+    aiVisible: props.getProperty(prefix + 'aiVisible') !== '0',
+    scope: prefix, request: request, completed: receipt.request || '',
+    completedAt: receipt.at || '', always: props.getProperty(prefix + 'always') === '1'
+  };
+}
+
+function exportSyncContext_(deviceId, token) {
+  var id = quickappActivationNormalizeDeviceId_(deviceId);
+  if (!id) throw new Error('WebID không hợp lệ.');
+  var tenantId = '';
+  if (quickappTenantModeEnabled_()) {
+    if (!token || !/^[a-f0-9]{64}$/i.test(token)) return null;
+    var session = JSON.parse(CacheService.getScriptCache().get(purchaseSessionCacheKey_(token)) || 'null');
+    if (!session || !session.tenantId || session.deviceId !== id) return null;
+    tenantId = session.tenantId;
   }
+  if (!quickappActivationHasActiveBinding_(id)) throw new Error('WebID chưa được kích hoạt.');
+  return { id: id, prefix: exportSyncPrefix_(tenantId) };
+}
+
+function getExportSyncState(deviceId, token, receipt) {
+  var ctx = exportSyncContext_(deviceId, token);
+  if (!ctx) return { loginRequired: true };
+  var props = PropertiesService.getScriptProperties();
+  var state = exportSyncState_(props, ctx.prefix, ctx.id);
+  if (receipt && receipt.scope === ctx.prefix && receipt.request === state.request) {
+    props.setProperty(ctx.prefix + 'done:' + ctx.id, JSON.stringify({
+      request: state.request, at: new Date().toISOString()
+    }));
+    state.completed = state.request;
+  }
+  return state;
+}
+
+function downloadRequiredExport(deviceId, token, scope) {
+  var ctx = exportSyncContext_(deviceId, token);
+  if (!ctx || ctx.prefix !== scope) throw new Error('Vui lòng đăng nhập lại đúng doanh nghiệp.');
+  if (quickappTenantModeEnabled_()) {
+    var actor = purchaseRequireActor_(token);
+    if (exportSyncPrefix_(actor.tenantId) !== scope ||
+        exportSyncPrefix_(quickappTenantCurrentSession_().tenantId) !== scope) {
+      throw new Error('Phiên CSDL đã thay đổi.');
+    }
+  }
+  var products = getAllDataForCacheInternal_(true);
+  if (!products.length) throw new Error('Sheet Export không có sản phẩm hợp lệ.');
+  return products;
+}
+
+function configureExportSync(token, action, targets) {
+  var actor = userAccessRequireAdmin_(token);
+  var prefix = exportSyncPrefix_(actor.tenantId);
+  var props = PropertiesService.getScriptProperties();
+  if (action === 'aiRead' || action === 'aiSet') {
+    if (!actor.isGlobal) throw new Error('Chỉ Admin phạm vi ALL được quản lý biểu tượng AI.');
+    if (action === 'aiSet') {
+      if (typeof targets !== 'boolean') throw new Error('Trạng thái AI không hợp lệ.');
+      props.setProperty(prefix + 'aiVisible', targets ? '1' : '0');
+    }
+    return { success: true, aiVisible: props.getProperty(prefix + 'aiVisible') !== '0' };
+  }
+  if (action === 'always') {
+    if (!actor.isGlobal || typeof targets !== 'boolean') throw new Error('Chỉ Admin có phạm vi ALL được đổi cấu hình chung.');
+    props.setProperty(prefix + 'always', targets ? '1' : '0');
+    return { success: true };
+  }
+  // The desktop RPC bridge converts null to an empty string. Never interpret an empty target as a broadcast.
+  var allDevices = targets === 'ALL' || targets === null;
+  if (action !== 'sync' || !(allDevices || Array.isArray(targets))) throw new Error('Lệnh không hợp lệ.');
+  var list = listQuickappActivations(token);
+  if (!list.success) throw new Error(list.message);
+  var eligible = Array.from(new Set(list.records.filter(function (r) {
+    return r.exportSync && (r.status === 'ACTIVE' || r.status === 'TRIAL');
+  }).map(function (r) { return r.webId; })));
+  var ids = allDevices ? eligible : Array.from(new Set(targets));
+  if (!ids.length || ids.some(function (id) { return eligible.indexOf(id) < 0; })) {
+    throw new Error('Không có WebID hợp lệ hoặc máy nằm ngoài phạm vi quản trị.');
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var version = String(Math.max(Date.now(), Number(props.getProperty(prefix + 'version') || 0) + 1));
+    props.setProperty(prefix + 'version', version);
+    ids.forEach(function (id) { props.setProperty(prefix + 'request:' + id, version); });
+    return { success: true, count: ids.length, version: version };
+  } finally { lock.releaseLock(); }
+}
+
+function listQuickappActivations(token) {
+  var actor = userAccessRequireAdmin_(token, { allowExpiredActivation: true });
+  var props = PropertiesService.getScriptProperties();
+  var prefix = exportSyncPrefix_(actor.tenantId);
   try {
     var sheet = quickappActivationEnsureSheet_();
     var lastRow = sheet.getLastRow();
@@ -1012,7 +1109,20 @@ function listQuickappActivations(token) {
         });
       }
     }
-    return { success: true, records: records, summary: summary };
+    var devices = {};
+    (rows || []).forEach(function (row) {
+      var id = quickappActivationNormalizeDeviceId_(row[0]);
+      if (id) (devices[id] || (devices[id] = [])).push({ row: row });
+    });
+    records.forEach(function (record) {
+      var id = record.webId;
+      if (!devices[id] || !quickappActivationNormalizeDeviceId_(id)) return;
+      if (actor.tenantId && props.getProperty(quickappTenantDeviceStoreKey_(actor.tenantId, id)) == null) return;
+      if (!actor.isGlobal && (actor.allowedStores || []).indexOf(quickappDeviceAssignedStore_(devices[id], actor.tenantId, id)) < 0) return;
+      record.exportSync = exportSyncState_(props, prefix, id);
+    });
+    return { success: true, records: records, summary: summary,
+      alwaysExport: props.getProperty(prefix + 'always') === '1', canConfigureExport: !!actor.isGlobal };
   } catch (error) {
     Logger.log('Unable to list xPods-miniERP activations: ' + String(error && error.message || error));
     return { success: false, message: 'Không thể tải danh sách key kích hoạt.' };

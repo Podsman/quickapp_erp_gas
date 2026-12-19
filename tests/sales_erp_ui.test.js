@@ -113,7 +113,8 @@ test('Sales ERP UI & Backend Compliance Suite', async (t) => {
         assert.ok(modalSalesHtml.includes('lookupSalesReturnCustomerByCode'), 'Customer code lookup wired');
         assert.ok(modalSalesHtml.includes('lookupSalesReturnOrigin'), 'Origin lookup wired');
 
-        assert.ok(jsSalesHtml.includes('.salesGetReturnVendors(token)'), 'Vendor code and name share one authenticated directory request');
+        assert.ok(jsSalesHtml.includes('getReturnVendorDirectory()'), 'Vendor code and name use the local directory');
+        assert.ok(!jsSalesHtml.includes('.salesGetReturnVendors('), 'Vendor search makes no directory RPC');
         assert.ok(modalSalesHtml.includes('id="retVendorNameSearch"'), 'Dedicated vendor name search');
         assert.ok(jsSalesHtml.includes('.salesLookupReturnOrigin'), 'Origin lookup uses SalesOrders backend');
         assert.ok(jsSalesHtml.includes('.salesLookupReturnProduct'), 'Barcode lookup uses database-backed product lookup');

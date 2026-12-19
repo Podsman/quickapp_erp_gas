@@ -54,6 +54,7 @@ function createHarness(options = {}) {
     };
     const window = {
         addEventListener(name, handler) { listeners[name] = handler; },
+        removeEventListener(name, handler) { if (listeners[name] === handler) delete listeners[name]; },
         location: { reload() { options.reloaded = true; } },
         startQuickappAfterActivation() { options.startedAfterActivation = true; },
         ActionFeedback: {
@@ -110,7 +111,18 @@ function createHarness(options = {}) {
                 return arr;
             }
         },
-        document: { getElementById: id => elements[id] || null },
+        document: {
+            getElementById: id => elements[id] || null,
+            body: { appendChild() {} },
+            createElement() {
+                const button = {};
+                options.retryButton = button;
+                return { style: {}, addEventListener() {}, showModal() {}, close() {}, remove() {},
+                    querySelector: sel => sel === 'button' ? button : {} };
+            }
+        },
+        sessionStorage: { getItem: () => options.token || '' },
+        setInterval(fn, ms) { options.poll = fn; options.interval = ms; return 1; },
         navigator: { clipboard: { async writeText(value) { options.copiedValue = value; } } },
         google,
         console,
@@ -701,4 +713,89 @@ test('software license admin modal shows WebID store settings tab only for admin
     assert.match(elements.webStoreAccountsList.innerHTML, /cashier_sgn/);
     assert.equal(storeAccountsListCalls, listCallsBefore);
     windowMock.closeSoftwareLicenseAdminModal();
+});
+
+function syncHarness(always = true) {
+    const h = createHarness({ serverResult: { success: true, activated: true, expiry: '2099-01-01T00:00:00Z' } });
+    const state = { always, scope: 'shop', request: '', completed: '' };
+    const calls = [];
+    h.runner.getExportSyncState = (id, token, receipt) => {
+        calls.push(receipt ? 'ack' : 'check');
+        if (receipt && receipt.request === state.request) state.completed = receipt.request;
+        h.runner.successHandler({ ...state });
+    };
+    h.runner.downloadRequiredExport = id => {
+        calls.push('download');
+        assert.equal(id, WEB_ID);
+        h.runner.successHandler([{ i: 'test' }]);
+    };
+    h.window.commitRequiredExport = async () => calls.push('commit');
+    return { ...h, state, calls };
+}
+
+test('key validation gates startup on durable Export and skips duplicate login download', async () => {
+    const { window, calls, options, storage } = syncHarness();
+    assert.equal(await window.initializeQuickappActivation(), true);
+    assert.deepEqual(calls, ['check', 'download', 'commit', 'ack']);
+    assert.equal(storage.get('quickapp_web_id'), WEB_ID);
+    options.token = 'session';
+    assert.equal(await window.syncExportAfterLogin(), true);
+    assert.equal(calls.filter(c => c === 'download').length, 1);
+    assert.equal(options.interval, 60000);
+});
+
+test('manual command during download forces latest revision and failed write gets no ack', async () => {
+    const { window, calls, options, state, storage } = syncHarness(false);
+    assert.equal(await window.initializeQuickappActivation(), true);
+    assert.deepEqual(calls, ['check']);
+    options.token = 'session';
+    state.request = '1';
+    let tries = 0;
+    window.commitRequiredExport = async () => {
+        if (++tries === 1) throw Error('disk full');
+        if (tries === 2) state.request = '2';
+    };
+    const login = window.syncExportAfterLogin();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.includes('ack'), false);
+    assert.equal(storage.get('quickapp_export_pending:' + WEB_ID), 'shop');
+    options.retryButton.onclick();
+    assert.equal(await login, true);
+    assert.equal(tries, 3);
+    assert.equal(state.completed, '2');
+    assert.equal(storage.has('quickapp_export_pending:' + WEB_ID), false);
+    assert.equal(await window.syncExportAfterLogin(), false);
+    assert.equal(tries, 3);
+});
+
+test('AI launcher follows admin settings and device polls without reloading Export', async () => {
+    const {window:w,elements:e,runner,options,state,calls,storage}=syncHarness(false);
+    e.agAiVisibility={style:{}};
+    e.aiLauncherAdmin={hidden:true};
+    e.cfgAiLauncherVisible={disabled:true};
+    e.aiLauncherStatus={};
+    state.aiVisible=false;
+    await w.initializeQuickappActivation();
+    assert.equal(e.agAiVisibility.style.display,'none');
+    options.token='session';
+    runner.configureExportSync=(token,action,value)=>{
+        if (action==='aiSet') state.aiVisible=value;
+        runner.successHandler({success:true,aiVisible:state.aiVisible});
+    };
+    await w.manageAiLauncher();
+    assert.equal(e.aiLauncherAdmin.hidden,false);
+    e.cfgAiLauncherVisible.checked=true;
+    await w.manageAiLauncher(true);
+    assert.equal(e.agAiVisibility.style.display,'contents');
+    state.aiVisible=false;
+    options.poll();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(e.agAiVisibility.style.display,'none');
+    assert.equal(storage.get('quickapp_web_id'),WEB_ID);
+    assert.equal(calls.includes('download'),false);
+    runner.configureExportSync=()=>runner.failureHandler(new Error('forbidden'));
+    await w.manageAiLauncher();
+    assert.equal(e.aiLauncherAdmin.hidden,false);
+    assert.equal(e.cfgAiLauncherVisible.disabled,true);
+    assert.match(e.aiLauncherStatus.textContent,/Admin/);
 });

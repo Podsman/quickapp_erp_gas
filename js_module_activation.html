@@ -357,6 +357,7 @@
             if (!currentWebId) await getWebId();
             const result = await serverCall('activateQuickapp', licenseKey.trim().toUpperCase(), currentWebId);
             if (result && result.success === true) {
+                await runExportSync('activation');
                 if (typeof window.loadLoginUserOptions === 'function') window.loadLoginUserOptions();
                 try {
                     await saveCache(result);
@@ -396,6 +397,7 @@
                 } catch (cacheError) {
                     console.error('Unable to persist activation cache:', cacheError);
                 }
+                await runExportSync('poll');
                 const remDays = Number.isFinite(Number(serverStatus.daysRemaining))
                     ? Math.max(0, Number(serverStatus.daysRemaining))
                     : getDaysRemainingCount(serverStatus.expiry, serverStatus.serverCheckedAt);
@@ -415,6 +417,181 @@
                 return false;
             }
         }
+
+        let exportJob = null;
+        let exportTimer = null;
+        let startupScope = '';
+        const sessionToken = () => sessionStorage.getItem('purchaseSession') || '';
+        const pendingKey = () => 'quickapp_export_pending:' + currentWebId;
+
+        // Share the existing authenticated device heartbeat, without requesting an Export refresh.
+        const aiCacheKey = 'quickapp_ai_launcher_visible';
+        let aiRevision = 0;
+        function applyAiLauncher(visible) {
+            if (typeof visible !== 'boolean') return;
+            window.aiLauncherVisible = visible;
+            const shell = document.getElementById('agAiVisibility');
+            if (shell) shell.style.display = visible ? 'contents' : 'none';
+            if (!visible) window.closeHiddenAiLauncher?.();
+            const toggle = document.getElementById('cfgAiLauncherVisible');
+            if (toggle && !toggle.disabled) toggle.checked = visible;
+            safeStorageSet(aiCacheKey, visible ? '1' : '0');
+        }
+        if (safeStorageGet(aiCacheKey) === '0') applyAiLauncher(false);
+
+        window.manageAiLauncher = async function (save = false) {
+            const card = document.getElementById('aiLauncherAdmin');
+            const toggle = document.getElementById('cfgAiLauncherVisible');
+            const status = document.getElementById('aiLauncherStatus');
+            if (!card || !toggle || !status || (save && (toggle.disabled || card.hidden))) return;
+            const token = sessionToken();
+            const revision = ++aiRevision;
+            card.hidden = false;
+            const retry = document.getElementById('aiLauncherRetry');
+            if (retry) retry.hidden = true;
+            if (!save) toggle.checked = window.aiLauncherVisible !== false;
+            let allowed = false;
+            toggle.disabled = true;
+            status.textContent = save ? 'Đang lưu…' : 'Đang kiểm tra quyền…';
+            if (!token) {
+                status.textContent = 'Cần đăng nhập lại để kiểm tra quyền Admin.';
+                if (retry) retry.hidden = false;
+                return;
+            }
+            const current = () => revision === aiRevision && sessionToken() === token;
+            try {
+                const result = await serverCallWithTimeout('configureExportSync', 30000, token,
+                    save ? 'aiSet' : 'aiRead', !!toggle.checked);
+                if (!current()) return;
+                if (!result?.success || typeof result.aiVisible !== 'boolean') throw new Error('Không đọc được cấu hình AI.');
+                allowed = true;
+                toggle.checked = result.aiVisible;
+                applyAiLauncher(result.aiVisible);
+                status.textContent = save ? 'Đã lưu. Các máy đang kết nối sẽ nhận thay đổi trong lần đồng bộ tiếp theo.' : 'Tự lưu cho tất cả máy trong doanh nghiệp.';
+            } catch (error) {
+                if (!current()) return;
+                toggle.checked = window.aiLauncherVisible !== false;
+                status.textContent = /FORBIDDEN|phạm vi ALL|không đủ quyền/i.test(error.message)
+                    ? 'Chỉ Admin có phạm vi ALL được thay đổi.'
+                    : 'Chưa xác nhận được cấu hình AI. ' + error.message;
+                if (retry) retry.hidden = false;
+            } finally {
+                if (current()) {
+                    aiRevision++;
+                    toggle.disabled = !allowed;
+                }
+            }
+        };
+
+        function scheduleExportChecks() {
+            if (exportTimer) return;
+            const poll = () => {
+                if (sessionToken() && !exportJob && navigator.onLine !== false) runExportSync('poll');
+            };
+            exportTimer = setInterval(poll, 60000);
+            window.addEventListener('online', poll);
+        }
+
+        function exportDialog() {
+            const dialog = document.createElement('dialog');
+            dialog.style.cssText = 'margin:auto;padding:24px;border:0;border-radius:16px;max-width:min(420px,90vw);color:#12372f';
+            dialog.innerHTML = '<strong>Đồng bộ dữ liệu bắt buộc</strong><p style="margin:12px 0" role="status"></p>' +
+                '<button type="button" style="background:#065f46;color:white;padding:8px 16px;border-radius:8px">Thử lại</button>';
+            dialog.addEventListener('cancel', e => e.preventDefault());
+            document.body.appendChild(dialog);
+            dialog.showModal();
+            return dialog;
+        }
+
+        function waitForExportRetry(dialog, error) {
+            dialog.querySelector('p').textContent = (error.message || 'Không tải được Export.') + ' Tự thử lại sau 30 giây.';
+            const button = dialog.querySelector('button');
+            button.hidden = false;
+            return new Promise(resolve => {
+                const retry = () => {
+                    clearTimeout(timer);
+                    window.removeEventListener('online', retry);
+                    button.onclick = null;
+                    resolve();
+                };
+                const timer = setTimeout(retry, 30000);
+                button.onclick = retry;
+                window.addEventListener('online', retry);
+            });
+        }
+
+        async function checkExportSync(reason) {
+            const token = sessionToken();
+            const current = () => token === sessionToken();
+            let dialog;
+            let required = !!safeStorageGet(pendingKey());
+
+            try {
+                while (current()) {
+                    try {
+                        if (dialog) {
+                            dialog.querySelector('button').hidden = true;
+                            dialog.querySelector('p').textContent = 'Đang kiểm tra phiên bản dữ liệu…';
+                        }
+                        const aiCheck = aiRevision;
+                        const state = await serverCallWithTimeout('getExportSyncState', 30000, currentWebId, token);
+                        if (!current()) return false;
+                        if (state && state.loginRequired) {
+                            if (reason === 'login') throw new Error('Phiên đăng nhập không hợp lệ.');
+                            return false;
+                        }
+                        if (!state || !state.scope) throw new Error('Không đọc được cấu hình đồng bộ.');
+                        if (aiCheck === aiRevision) applyAiLauncher(state.aiVisible);
+                        const key = 'quickapp_export_version:' + state.scope + currentWebId;
+                        const fresh = startupScope === state.scope;
+                        if (reason === 'login') startupScope = '';
+                        required = safeStorageGet(pendingKey()) === state.scope ||
+                            (state.always && (reason === 'activation' || (reason === 'login' && !fresh))) ||
+                            (state.request && (state.request !== safeStorageGet(key) || state.request !== state.completed));
+                        if (!required) return reason === 'login' && fresh;
+                        safeStorageSet(pendingKey(), state.scope);
+                        window.exportSyncBusy = true;
+                        if (!dialog) dialog = exportDialog();
+                        dialog.querySelector('button').hidden = true;
+                        dialog.querySelector('p').textContent = 'Đang tải sheet Export. Vui lòng chờ…';
+                        const data = await serverCallWithTimeout('downloadRequiredExport', 180000, currentWebId, token, state.scope);
+                        if (!current()) return false;
+                        await window.commitRequiredExport(data, current);
+                        const ack = await serverCallWithTimeout('getExportSyncState', 30000, currentWebId, token,
+                            { scope: state.scope, request: state.request });
+                        if (!current()) return false;
+                        if (!ack || ack.scope !== state.scope) throw new Error('Chưa xác nhận được phiên bản dữ liệu.');
+                        if (ack.request !== state.request) continue;
+                        if (ack.completed !== state.request) throw new Error('Máy chủ chưa ghi nhận đồng bộ.');
+                        safeStorageSet(key, state.request);
+                        safeStorageRemove(pendingKey());
+                        if (reason === 'activation') startupScope = state.scope;
+                        return true;
+                    } catch (error) {
+                        if (!current()) return false;
+                        if (reason === 'poll' && !required) {
+                            console.warn('Chưa kiểm tra được lệnh đồng bộ', error);
+                            return false;
+                        }
+                        if (!dialog) dialog = exportDialog();
+                        await waitForExportRetry(dialog, error);
+                    }
+                }
+                return false;
+            } finally {
+                if (dialog) { dialog.close(); dialog.remove(); }
+                window.exportSyncBusy = false;
+            }
+        }
+
+        function runExportSync(reason) {
+            if (typeof window.commitRequiredExport !== 'function') return Promise.resolve(false);
+            scheduleExportChecks();
+            if (exportJob) return reason === 'poll' ? exportJob : exportJob.then(() => runExportSync(reason));
+            exportJob = checkExportSync(reason).finally(() => { exportJob = null; });
+            return exportJob;
+        }
+        window.syncExportAfterLogin = () => runExportSync('login');
 
         async function initializeActivation() {
             const layer = document.getElementById('activationLayer');
@@ -455,6 +632,7 @@
                     } catch (cacheError) {
                         console.error('Unable to persist activation cache:', cacheError);
                     }
+                    await runExportSync('activation');
                     const remainingDays = Number.isFinite(Number(status.daysRemaining))
                         ? Math.max(0, Number(status.daysRemaining))
                         : getDaysRemainingCount(status.expiry, status.serverCheckedAt);
@@ -479,6 +657,7 @@
                     renderSettingsStatus('offline', 'Đang dùng cache kích hoạt còn hạn cho WebID này.', cache.expiry);
                     renderActivationSummary(cache.expiry, 0);
                     if (layer) layer.style.display = 'none';
+                    if (typeof window.commitRequiredExport === 'function') scheduleExportChecks();
                     console.warn('Using unexpired WebID activation cache while the server is unavailable.');
                     return true;
                 }
@@ -620,6 +799,55 @@
                 .replace(/"/g, '&quot;');
         }
 
+        let exportAdminBusy = false;
+        window.adminExportSync = async function (action, value) {
+            if (exportAdminBusy) return;
+            const result = document.getElementById('exportAdminResult');
+            const toggle = document.getElementById('alwaysReloadExport');
+            const selected = Array.from(document.querySelectorAll('[data-export-webid]:checked'), el => el.dataset.exportWebid);
+            const targets = action === 'all' ? null : action === 'selected' ? [...new Set(selected)] : value;
+            if (action === 'selected' && !targets.length) {
+                result.textContent = 'Hãy chọn ít nhất một máy đang hoạt động.';
+                return;
+            }
+            if (action !== 'always' && !window.confirm('Xóa cache sản phẩm và tải lại Export trên ' +
+                (targets ? targets.length + ' máy đã chọn' : 'tất cả máy hợp lệ trong phạm vi quản trị') + '? WebID được giữ nguyên.')) return;
+            exportAdminBusy = true;
+            const canToggle = !toggle.disabled;
+            toggle.disabled = true;
+            document.querySelectorAll('[data-export-action]').forEach(b => b.disabled = true);
+            result.textContent = 'Đang gửi yêu cầu…';
+            try {
+                const response = await serverCallWithTimeout('configureExportSync', 60000, sessionToken(),
+                    action === 'always' ? 'always' : 'sync', action === 'all' ? 'ALL' : targets);
+                if (!response || !response.success) throw new Error('Không gửi được yêu cầu.');
+                result.textContent = action === 'always' ? 'Đã lưu cấu hình khởi động.' :
+                    'Đã gửi lệnh đến ' + response.count + ' máy. Bấm Tải danh sách để xem kết quả.';
+                if (action !== 'always' && (!targets || targets.includes(currentWebId))) await runExportSync('poll');
+                await loadLicenseAdminRecords();
+            } catch (error) {
+                if (action === 'always') toggle.checked = !value;
+                result.textContent = error.message || 'Không thể đồng bộ.';
+            } finally {
+                exportAdminBusy = false;
+                toggle.disabled = !canToggle;
+                document.querySelectorAll('[data-export-action]').forEach(b => b.disabled = false);
+            }
+        };
+
+        function exportDeviceControls(rec) {
+            if (!rec.exportSync || !['ACTIVE', 'TRIAL'].includes(rec.status)) return '';
+            const sync = rec.exportSync;
+            const id = normalizeWebId(rec.webId);
+            if (!id) return '';
+            const pending = sync.request && sync.request !== sync.completed;
+            const status = pending ? 'Chờ đồng bộ' : sync.completedAt ? 'Đã tải Export' : 'Chưa có lệnh';
+            const version = sync.request ? ' · V' + escapeHtmlText(sync.request) : '';
+            return '<input type="checkbox" class="mr-2" aria-label="Chọn ' + id + '" data-export-webid="' + id + '">' +
+                '<div class="mt-1 text-xs font-normal ' + (pending ? 'text-amber-700' : 'text-emerald-700') + '">' +
+                status + version + '</div>';
+        }
+
         function renderLicenseAdminTable() {
             const tbody = document.getElementById('licenseAdminTableBody');
             if (!tbody) return;
@@ -661,6 +889,7 @@
                 return `
                     <tr class="hover:bg-slate-50/80">
                         <td class="px-3 py-2.5 font-mono font-bold text-slate-800 whitespace-nowrap">
+                            ${exportDeviceControls(rec)}
                             ${escapeHtmlText(rec.webId)}
                             ${isSelf ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 text-[10px]">Máy này</span>' : ''}
                         </td>
@@ -689,6 +918,11 @@
                     throw new Error(res && res.message || 'Không thể tải danh sách bản quyền.');
                 }
                 licenseAdminRecordsCache = Array.isArray(res.records) ? res.records : [];
+                const toggle = document.getElementById('alwaysReloadExport');
+                if (toggle) {
+                    toggle.checked = !!res.alwaysExport;
+                    toggle.disabled = !res.canConfigureExport;
+                }
                 const summary = res.summary || {};
                 const setCount = function (id, val) {
                     const el = document.getElementById(id);
