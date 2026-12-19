@@ -2927,13 +2927,36 @@ test('Movement Journal SET_ON_HAND (ERP Counting) computes delta from Physical I
     assert.match(htmlViolation, /Lẹm giữ chỗ/);
     assert.match(htmlViolation, /-20/);
 
-    // Posting must be BLOCKED by ERP Reservation Protection Gate
-    const prevToastCount = toasts.length;
+    // Posting is paused by the ERP Reservation Protection Gate: a confirm dialog lists the violating SKUs
     const prevVouchersCount = (c.dashboardData && c.dashboardData.vouchers ? c.dashboardData.vouchers.length : 0);
+    const postCalls = [];
+    const baseRunGetter = Object.getOwnPropertyDescriptor(c.google.script, 'run').get;
+    Object.defineProperty(c.google.script, 'run', {
+        configurable: true,
+        get() {
+            const runner = baseRunGetter.call(this);
+            runner.warehouseSaveVoucher = function (_tok, payload) { postCalls.push(payload); };
+            return runner;
+        }
+    });
     c.saveFestiveMovementJournal(false);
     assert.equal((c.dashboardData && c.dashboardData.vouchers ? c.dashboardData.vouchers.length : 0), prevVouchersCount);
-    assert.ok(toasts.length > prevToastCount);
-    assert.match(toasts[toasts.length - 1].message, /giữ chỗ/);
+    assert.equal(postCalls.length, 0);
+    assert.equal(el('festiveErpConfirmModal').style.display, 'flex');
+    assert.match(el('festiveErpConfirmTableBody').innerHTML, /SKU-100/);
+    assert.match(el('festiveErpConfirmSubtitle').textContent, /SO-RES-001/);
+
+    // Cancelling keeps the journal unposted
+    c.closeFestiveErpConfirmDialog(false);
+    assert.equal(el('festiveErpConfirmModal').style.display, 'none');
+    assert.equal(postCalls.length, 0);
+
+    // Confirming "Vẫn ghi sổ" overrides the gate and submits the journal
+    c.crypto = require('node:crypto');
+    c.saveFestiveMovementJournal(false);
+    assert.equal(el('festiveErpConfirmModal').style.display, 'flex');
+    c.closeFestiveErpConfirmDialog(true);
+    assert.equal(postCalls.length, 1);
 });
 
 test('Festive reservation: transfer modal layers above workspace, lazy export voucher populates after Promise resolves, and rapid RELEASE -> RESERVE serializes FIFO', async () => {

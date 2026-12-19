@@ -2338,7 +2338,8 @@
             if (typeof showToast === 'function') showToast(festiveT('fest_js_mj_loaded_stock', 'Đã nạp {count} mặt hàng từ tồn kho Festive.', { count: stockKeys.length }), 'info');
         };
 
-        window.saveFestiveMovementJournal = function (isDraft) {
+        window.saveFestiveMovementJournal = function (isDraft, saveOptions) {
+            const allowReservedOverride = !!(saveOptions && saveOptions.allowReservedOverride);
             const vNum = (document.getElementById('festiveMJVoucherNumber')?.value || '').trim();
             const whSelect = document.getElementById('festiveMJWarehouseSelect');
             const warehouse = (whSelect ? whSelect.value : '').trim();
@@ -2401,7 +2402,7 @@
 
             // Commercial ERP Reservation Protection Gate (when Posting):
             // Never allow physical inventory to drop below RESERVED quantities locked by RESERVED Hamper orders.
-            if (!isDraft) {
+            if (!isDraft && !allowReservedOverride) {
                 const netDeltaBySku = new Map();
                 const onHandBySku = new Map();
                 validItems.forEach(function (vi) {
@@ -2412,6 +2413,10 @@
                     }
                 });
                 const violations = [];
+                const violationRows = [];
+                const affectedOrders = new Set();
+                const nameBySku = new Map();
+                validItems.forEach(function (vi) { if (!nameBySku.has(vi.code)) nameBySku.set(vi.code, vi.name || vi.code); });
                 netDeltaBySku.forEach(function (netDelta, sku) {
                     if (netDelta >= 0) return;
                     const resInfo = getFestiveMJReservedInfo(sku);
@@ -2422,18 +2427,46 @@
                     if (projectedOnHand < reservedQty) {
                         const ordList = resInfo.orders && resInfo.orders.length ? (' (' + resInfo.orders.join(', ') + ')') : '';
                         violations.push(`${sku}: tồn sau chỉnh ${projectedOnHand} < đang giữ chỗ ${reservedQty}${ordList}`);
+                        violationRows.push({
+                            code: sku,
+                            name: nameBySku.get(sku) || sku,
+                            needed: reservedQty,
+                            available: projectedOnHand,
+                            shortage: Number((reservedQty - projectedOnHand).toFixed(6))
+                        });
+                        (resInfo.orders || []).forEach(function (o) { affectedOrders.add(o); });
                     }
                 });
                 if (violations.length) {
-                    if (typeof showToast === 'function') {
-                        showToast(
-                            'Không thể ghi sổ điều chỉnh giảm lẹm vào tồn đã giữ chỗ (ERP): ' +
-                            violations.slice(0, 3).join('; ') +
-                            (violations.length > 3 ? ` (+${violations.length - 3} mã khác)` : '') +
-                            '. Vui lòng điều chỉnh lại hoặc giải phóng giữ chỗ trước!',
-                            'error'
-                        );
-                    }
+                    const fallbackText = 'Điều chỉnh giảm sẽ lẹm vào tồn đã giữ chỗ (ERP):\n' +
+                        violations.slice(0, 5).join('\n') +
+                        (violations.length > 5 ? `\n(+${violations.length - 5} mã khác)` : '') +
+                        '\n\nBạn vẫn muốn ghi sổ? Các đơn liên quan sẽ chuyển sang thiếu tồn (Backorder).';
+                    openFestiveErpConfirmDialog({
+                        tone: 'danger',
+                        badge: 'ERP Reservation Override',
+                        docCode: vNum,
+                        title: 'Điều chỉnh giảm lẹm vào tồn đã giữ chỗ',
+                        subtitle: affectedOrders.size ? ('Đơn bị ảnh hưởng: ' + Array.from(affectedOrders).slice(0, 6).join(', ') + (affectedOrders.size > 6 ? '…' : '')) : '',
+                        message: `Có ${violations.length} mã hàng sau khi ghi sổ sẽ có tồn thực tế thấp hơn số lượng đang giữ chỗ cho đơn Hamper (RESERVED). Kiểm tra danh sách bên dưới (Nhu cầu = SL đang giữ chỗ, Khả dụng = tồn sau chỉnh):`,
+                        kpis: [
+                            { label: 'Mã bị lẹm giữ chỗ', value: formatFestiveNumber(violations.length), tone: 'rose' },
+                            { label: 'Đơn bị ảnh hưởng', value: formatFestiveNumber(affectedOrders.size), tone: 'amber' },
+                            { label: 'Tổng dòng MJ', value: formatFestiveNumber(validItems.length), tone: 'slate' }
+                        ],
+                        rows: violationRows,
+                        notes: [
+                            'Chứng từ sẽ được <b>ghi sổ ngay</b> và tồn thực tế giảm theo số liệu kiểm kê.',
+                            'Các đơn đang giữ chỗ vẫn giữ trạng thái RESERVED nhưng phần thiếu được ghi nhận <b>thiếu tồn (Backorder)</b> — cần nhập bổ sung, chuyển tồn hoặc giải phóng giữ chỗ.'
+                        ],
+                        confirmLabel: 'Vẫn ghi sổ',
+                        confirmIcon: 'fa-solid fa-file-signature',
+                        cancelLabel: 'Quay lại chỉnh sửa',
+                        fallbackText: fallbackText,
+                        onConfirm: function () {
+                            window.saveFestiveMovementJournal(false, Object.assign({}, saveOptions || {}, { allowReservedOverride: true }));
+                        }
+                    });
                     return;
                 }
             }
