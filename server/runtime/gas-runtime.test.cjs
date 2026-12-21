@@ -205,6 +205,7 @@ test('GasHostPool exports valid PDF and DOCX commercial documents for contract, 
         address: 'Tầng 3 số 141 Hoàng Hoa Thám, Hà Nội'
       },
       templateVersion: 'hamper-2026',
+      deliveryItemsText: 'H01 | Giỏ quà | Giỏ | 10 | 500000',
       terms: [
         {
           titleVi: 'ĐIỀU 3: PHƯƠNG THỨC GIAO HÀNG',
@@ -222,6 +223,7 @@ test('GasHostPool exports valid PDF and DOCX commercial documents for contract, 
     }], ctx);
     assert.equal(saved.success, true, saved.message);
     const contractId = saved.contract.contractId;
+    assert.equal(saved.contract.deliveryItems[0].qty, 10);
 
     const tinyPngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
@@ -351,6 +353,7 @@ test('GasHostPool exports valid PDF and DOCX commercial documents for contract, 
     const appRes = await host.invoke('saveFestiveContractAppendix', [token, {
       contractId,
       appendixNumber: '216-PL1',
+      deliveryItemsText: 'H02\tGiỏ quà mới\tGiỏ\t15\t600000',
       appendixDate: '2026-12-10',
       revisedAmount: 110000000,
       terms: [{ titleVi: 'Điều chỉnh bổ sung', titleEn: 'Additional adjustment', textVi: 'Bổ sung 5 giỏ quà.', textEn: 'Add 5 hampers.' }]
@@ -371,6 +374,7 @@ test('GasHostPool exports valid PDF and DOCX commercial documents for contract, 
     assert.equal(listedContract.appendixCount, 1);
     assert.equal(listedContract.appendices.length, 1);
     assert.equal(listedContract.appendices[0].appendixNumber, '216-PL1');
+    assert.equal(listedContract.appendices[0].deliveryItems[0].qty, 15);
 
     // 3b. Edit & Delete PLHD lifecycle
     const updAppRes = await host.invoke('updateFestiveContractAppendix', [token, appRes.appendix.appendixId, {
@@ -406,6 +410,7 @@ test('GasHostPool exports valid PDF and DOCX commercial documents for contract, 
     const afterDelApps = await host.invoke('getFestiveContractAppendices', [token, contractId], ctx);
     assert.equal(afterDelApps.success, true, afterDelApps.message);
     assert.equal(afterDelApps.appendices.length, 1);
+    assert.equal(afterDelApps.contract.deliveryItems[0].code, 'H01');
     assert.equal(afterDelApps.appendices[0].appendixNumber, '216-PL2');
 
     // 4. Liquidation PDF & DOCX (no broken {page}/{pages} footer)

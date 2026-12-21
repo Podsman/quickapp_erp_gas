@@ -7728,6 +7728,53 @@
                 })[method].apply(runner, [token].concat(args || []));
         }
 
+        function festiveDeliveryText(items) {
+            return (items || []).map(i => [i.code || i.itemNumber, i.name || i.nameVn, i.unit || 'Pcs',
+                i.qty ?? i.quantity ?? i.reqQty, i.unitPrice ?? i.price ?? i.priceWithVat].join(' | ')).join('\n');
+        }
+
+        function festiveDeliveryOrder(contract, appendices) {
+            // Dates are ISO. For equal dates the last appended sheet row wins.
+            const latest = appendices.reduce((last, app) =>
+                !last || (app.appendixDate || '') >= (last.appendixDate || '') ? app : last, null);
+            const party = contract.partyB || {};
+            return {
+                customer: contract.customer || party.name, phone: contract.phone,
+                address: contract.address || party.address, taxCode: contract.taxCode || party.taxCode,
+                festiveWarehouse: contract.festiveWarehouse,
+                orderNumber: [contract.contractNumber, latest?.appendixNumber].filter(Boolean).join(' / '),
+                items: latest?.deliveryItems?.length ? latest.deliveryItems : contract.deliveryItems || [],
+                referenceAmount: latest?.revisedAmount || contract.contractAmount
+            };
+        }
+
+        window.openFestiveContractDelivery = function (id, button) {
+            const finish = beginFestiveBtnLoading(button, 'Đang tải...');
+            const fail = error => {
+                if (finish) finish();
+                showToast(error?.message || 'Không tải được hợp đồng và phụ lục.', 'error');
+            };
+            festiveContractRunner('getFestiveContractAppendices', [id], result => {
+                if (!result?.success || result.contract?.contractId !== id || !Array.isArray(result.appendices)) return fail(result);
+                if (!window.createAutoDeliveryNote || !window.openDeliveryModal || !document.getElementById('deliveryModal'))
+                    return fail(new Error('Màn hình phiếu giao hàng chưa sẵn sàng.'));
+                const order = festiveDeliveryOrder(result.contract, result.appendices);
+                const cart = tableData;
+                try {
+                    window.createAutoDeliveryNote({ ...order, fromContract: true });
+                    const summary = document.getElementById('dnContractSummary');
+                    if (summary) {
+                        summary.hidden = false;
+                        summary.textContent = order.orderNumber + ' · Giá trị đối chiếu: ' + formatFestiveNumber(order.referenceAmount) +
+                            ' VND. ' + (order.items.length ? 'Kiểm tra số lượng và giá trước khi in.' : 'Chưa có hàng. Hãy thêm hàng trước khi in.');
+                    }
+                } finally {
+                    tableData = cart;
+                    if (finish) finish();
+                }
+            }, fail);
+        };
+
         window.openFestiveContractsModal = function (warehouseCode) {
             const modal = document.getElementById('festiveContractsModal');
             if (!modal) return;
@@ -8000,6 +8047,11 @@
             };
 
             const curConShort_ = festiveCurrencyShort_();
+            const numberCounts = new Map();
+            for (const row of festiveContracts) {
+                const key = String(row.contractNumber || '').trim().toUpperCase();
+                if (key) numberCounts.set(key, (numberCounts.get(key) || 0) + 1);
+            }
             tbody.innerHTML = filtered.map(function (contract) {
                 const indKey = window.inferContractIndustry(contract);
                 const indInfo = industryMeta[indKey] || industryMeta.HAMPER;
@@ -8036,6 +8088,8 @@
                                 class="hover:underline text-left cursor-pointer" title="Xem nhanh chi tiết hợp đồng">
                                 ${escapeFestiveHtml(contract.contractNumber)}
                             </button>
+                            ${numberCounts.get(String(contract.contractNumber || '').trim().toUpperCase()) > 1 ?
+                                `<span class="text-rose-700 text-[11px]">Trùng số · ${escapeFestiveHtml(contract.createdAt || '')} · ID ${escapeFestiveHtml(contract.contractId.slice(-8))}</span>` : ''}
                             <button type="button" onclick="navigator.clipboard.writeText('${escapeFestiveHtml(contract.contractNumber)}'); if(typeof showToast==='function') showToast('${copyNumMsg_}','info');"
                                 class="text-slate-400 hover:text-violet-700 transition" title="${escapeFestiveHtml(festiveT('fest_js_con_copy_title', 'Sao chép số hợp đồng'))}">
                                 <i class="fa-regular fa-copy text-[11px]"></i>
@@ -8105,7 +8159,7 @@
                     </td>
 
                     <td class="p-3.5 text-right whitespace-nowrap pr-4">
-                        <div class="flex items-center justify-end gap-1">
+                        <div class="flex flex-wrap items-center justify-end gap-1" style="min-width:215px;max-width:330px;margin-left:auto">
                             <button type="button" onclick="openFestiveContractDetail('${escapeFestiveHtml(contract.contractId)}')"
                                 class="px-2 py-1 rounded-lg border border-violet-200 bg-white hover:bg-violet-600 hover:text-white font-bold text-[11px] text-violet-800 transition active:scale-95 cursor-pointer shadow-2xs"
                                 title="${escapeFestiveHtml(festiveT('fest_js_con_btn_detail_title', 'Xem chi tiết & in ấn hợp đồng'))}">
@@ -8121,20 +8175,26 @@
                                 title="In hợp đồng / Xuất Word & PDF">
                                 <i class="fa-solid fa-print mr-1"></i>In HĐ
                             </button>
+                            <span class="inline-flex items-center gap-1">
                             <button type="button" onclick="openRowFestiveAppendix('${escapeFestiveHtml(contract.contractId)}', this)"
                                 class="px-2 py-1 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-600 hover:text-white font-bold text-[11px] text-purple-800 transition active:scale-95 cursor-pointer disabled:opacity-60"
                                 title="Tạo / xem phụ lục hợp đồng">
                                 <i class="fa-solid fa-file-circle-plus mr-1"></i>PLHĐ${appCount > 0 ? ' (' + appCount + ')' : ''}
                             </button>
+                            <button type="button" onclick="openFestiveContractDelivery('${escapeFestiveHtml(contract.contractId)}', this)"
+                                class="px-2 py-1 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-600 hover:text-white font-bold text-[11px] text-teal-800 cursor-pointer">
+                                <i class="fa-solid fa-truck mr-1"></i>In Delivery
+                            </button>
+                            </span>
                             <button type="button" onclick="chooseFestiveDocument('payment','${escapeFestiveHtml(contract.contractId)}')"
                                 class="px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-600 hover:text-white font-bold text-[11px] text-emerald-800 transition active:scale-95 cursor-pointer"
                                 title="Tạo giấy đề nghị thanh toán">
                                 <i class="fa-solid fa-money-check-dollar mr-1"></i>Đề nghị TT
                             </button>
                             <button type="button" onclick="openDeleteFestiveContractConfirm('${escapeFestiveHtml(contract.contractId)}')"
-                                class="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 inline-flex items-center justify-center transition active:scale-95 cursor-pointer"
+                                class="px-2 py-1 font-bold text-[11px] rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 cursor-pointer"
                                 title="Xóa hợp đồng">
-                                <i class="fa-solid fa-trash-can text-[11px]"></i>
+                                <i class="fa-solid fa-trash-can mr-1"></i>Xóa
                             </button>
                         </div>
                     </td>
@@ -8584,6 +8644,8 @@
                 if (appDateEl) appDateEl.value = todayIso;
                 if (appAmtEl) appAmtEl.value = totalVal;
                 if (appNoteViEl) appNoteViEl.value = '';
+                const deliveryField = document.getElementById('festiveDocDeliveryItems');
+                if (deliveryField) deliveryField.value = '';
                 if (appNoteEnEl) appNoteEnEl.value = '';
             }
 
@@ -8779,6 +8841,7 @@
                         appendixNumber: appNumber,
                         appendixDate: appDate,
                         revisedAmount: revisedAmt,
+                        deliveryItemsText: document.getElementById('festiveDocDeliveryItems')?.value || '',
                         terms: (noteVi || noteEn) ? [{ titleVi: '', titleEn: '', textVi: noteVi, textEn: noteEn }] : []
                     }, format];
                     fallbackName = 'Phu_luc_' + appNumber + (format === 'DOCX' ? '.docx' : '.pdf');
@@ -9139,6 +9202,7 @@
                 set('contractPenaltyPercent', 8);
                 set('contractTermDays', 7);
                 set('contractNotes', '');
+                set('contractDeliveryItems', festiveDeliveryText(order?.items));
                 const warehouseSelect = field('contractWarehouse');
                 const filter = field('festiveContractWarehouseFilter');
                 let targetWarehouse = order ? (order.festiveWarehouse || '') : '';
@@ -9249,6 +9313,7 @@
                 set('contractPenaltyPercent', contract.penaltyPercent != null ? contract.penaltyPercent : 8);
                 set('contractTermDays', contract.termDays || 7);
                 set('contractNotes', contract.paymentNotes || '');
+                set('contractDeliveryItems', festiveDeliveryText(contract.deliveryItems));
 
                 set('partyAName', pA.name || '');
                 set('partyANameEn', pA.nameEn || '');
@@ -9339,6 +9404,9 @@
                     (currentFestiveContract && currentFestiveContract.contractId === contractId ? currentFestiveContract : null);
                 if (!contract) return;
                 pendingDeleteContractId = contract.contractId;
+                const identity = document.getElementById('deleteContractIdentity');
+                if (identity) identity.textContent = [contract.festiveWarehouse, contract.createdAt, contract.createdBy,
+                    (contract.appendixCount || 0) + ' phụ lục', 'ID ' + contract.contractId].filter(Boolean).join(' · ');
                 const numEl = document.getElementById('deleteContractNumberText');
                 const custEl = document.getElementById('deleteContractCustomerText');
                 const amtEl = document.getElementById('deleteContractAmountText');
@@ -10402,6 +10470,7 @@
                     contractNumber: value('contractNumber'),
                     contractDate: value('contractDate'), contractTitle: value('contractTitle'),
                     validUntil: value('contractValidUntil'), paymentNotes: value('contractNotes'),
+                    deliveryItemsText: value('contractDeliveryItems'),
                     termDays: value('contractTermDays'), contractStatus: value('contractStatus'),
                     festiveWarehouse: contractEditorOrder ? (contractEditorOrder.festiveWarehouse || value('contractWarehouse')) : value('contractWarehouse'),
                     sourceOrderNumber: contractEditorOrder ? contractEditorOrder.orderNumber : editingFestiveContractSourceOrder,
@@ -11459,6 +11528,7 @@
                 set('appendixNumber', currentFestiveContract.contractNumber + '-PL' + (currentFestiveAppendices.length + 1));
                 set('appendixDate', now.toISOString().slice(0, 10));
                 set('appendixRevisedAmount', currentFestiveContract.contractAmount);
+                set('appendixDeliveryItems', '');
                 window.renderFestiveAppendixTerms();
                 const modal = document.getElementById('festiveContractAppendixModal');
                 if (modal) modal.style.display = 'flex';
@@ -11498,6 +11568,7 @@
                 set('appendixNumber', appendix.appendixNumber || '');
                 set('appendixDate', toFestiveIsoDateInput_(appendix.appendixDate));
                 set('appendixRevisedAmount', appendix.revisedAmount !== undefined && appendix.revisedAmount !== null ? appendix.revisedAmount : '');
+                set('appendixDeliveryItems', festiveDeliveryText(appendix.deliveryItems));
                 window.renderFestiveAppendixTerms();
                 const modal = document.getElementById('festiveContractAppendixModal');
                 if (modal) modal.style.display = 'flex';
@@ -11548,6 +11619,7 @@
                     appendixNumber: value('appendixNumber'),
                     appendixDate: value('appendixDate'),
                     revisedAmount: rawRevised === '' ? '' : Number(rawRevised),
+                    deliveryItemsText: value('appendixDeliveryItems'),
                     terms: readFestiveContractTerms('appendixTerm', appendixEditorTerms)
                 };
             }

@@ -2563,11 +2563,18 @@ test('Festive Contract CRUD & ERP Dynamic Export Studio: edit, delete, presets, 
     context.closeFestiveContractEditor();
 
     // 4. Delete Contract flow
+    sampleContracts.push({...sampleContracts[0], contractId:'CID-KEEP-2'});
+    context.loadFestiveContracts();
+    assert.match(element('festiveContractTableBody').innerHTML, /Trùng số/);
+    assert.match(element('festiveContractTableBody').innerHTML, /openRowFestiveAppendix[^]*?openFestiveContractDelivery/);
     context.openDeleteFestiveContractConfirm('CID-EDIT-1');
+    assert.match(element('deleteContractIdentity').textContent, /CID-EDIT-1/);
     assert.equal(element('festiveContractDeleteModal').style.display, 'flex');
     assert.equal(element('deleteContractNumberText').textContent, 'HD-HAMPER-20261211-001');
     context.confirmDeleteFestiveContract(btnDelConfirm);
     assert.deepEqual(deletedIds, ['CID-EDIT-1']);
+    assert.equal(sampleContracts.length, 1);
+    assert.equal(sampleContracts[0].contractId, 'CID-KEEP-2');
     assert.equal(element('festiveContractDeleteModal').style.display, 'none');
     assert.equal(btnDelConfirm.disabled, false);
 });
@@ -2697,6 +2704,40 @@ test('Movement preview pages 1001 lines and restores last page after full print'
     await click('back');
     await click('detail');
     assert.match(html(),/SKU-10000/);
+});
+
+test('Contract Delivery uses the newest dated appendix, falls back to contract lines and keeps the cart', () => {
+    const {context:c, element:el} = createDashboardContext({success:true, stores:[]}, []);
+    vm.runInContext(readScript('js_module_delivery.html'), c);
+    const cart = [{code:'old'}];
+    c.tableData = cart;
+    c.dnItems = [];
+    c.openDeliveryModal = wh => assert.equal(wh, 'WH');
+    const contract = {contractId:'id', contractNumber:'HD1', festiveWarehouse:'WH', partyB:{name:'B', address:'HN'},
+        deliveryItems:[{code:'X', name:'Trà', qty:2, price:200}]};
+    const newest = {appendixNumber:'PL2', appendixDate:'2026-12-15', revisedAmount:300,
+        deliveryItems:[{code:'Y', name:'Bánh', qty:3, price:100}]};
+    const appendices = [newest, {appendixNumber:'PL1', appendixDate:'2026-12-01'}];
+    const runner = {
+        withSuccessHandler(fn) { this.success = fn; return this; },
+        withFailureHandler() { return this; },
+        getFestiveContractAppendices() { this.success({success:true, contract, appendices}); }
+    };
+    Object.defineProperty(c.google.script,'run',{configurable:true,value:runner});
+    c.openFestiveContractDelivery('id');
+    assert.equal(c.tableData, cart);
+    assert.equal(el('dnPoRef').value,'HD1 / PL2');
+    assert.equal(el('dnAddress').value,'HN');
+    assert.equal(c.dnItems[0].total,300);
+    newest.deliveryItems = [];
+    c.openFestiveContractDelivery('id');
+    assert.equal(c.dnItems[0].code,'X');
+    appendices.length = 0;
+    contract.deliveryItems = [];
+    c.openFestiveContractDelivery('id');
+    assert.equal(el('dnPoRef').value,'HD1');
+    assert.equal(c.dnItems.length,0);
+    assert.match(el('dnContractSummary').textContent,/Chưa có hàng/);
 });
 
 test('Reservation pagination opens Delivery for the visible order without replacing the cart', () => {

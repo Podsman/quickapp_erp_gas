@@ -11738,6 +11738,19 @@ function festiveNormalizeContractStatus_(status, fallback) {
   return fb;
 }
 
+function festiveDeliveryItems_(text) {
+  if (!String(text || '').trim()) return [];
+  return String(text).trim().split(/\r?\n/).filter(function(line) { return line.trim(); }).map(function(line, index) {
+    var fields = line.split(/[|\t]/).map(function(field) { return field.trim(); });
+    var qty = Number(fields[3]), price = Number(fields[4]);
+    if (fields.length !== 5 || !fields[0] || !fields[1] || !fields[2] ||
+        !/^\d+(\.\d+)?$/.test(fields[3]) || !(qty > 0) || !/^\d+$/.test(fields[4]) || !isFinite(qty * price)) {
+      throw new Error('Hàng giao dòng ' + (index + 1) + ': nhập Mã | Tên | ĐVT | SL dương | Đơn giá nguyên, không phân cách hàng nghìn.');
+    }
+    return { code: fields[0], name: fields[1], unit: fields[2], qty: qty, price: price };
+  });
+}
+
 function festiveContractRead_(row) {
   var storedTerms;
   var terms;
@@ -11789,6 +11802,7 @@ function festiveContractRead_(row) {
     paymentNotes: String(storedTerms.paymentNotes || ''), termDays: String(storedTerms.termDays || ''), contractStatus: normalizedContractStatus,
     templateVersion: String(storedTerms.templateVersion || ''),
     terms: terms,
+    deliveryItems: storedTerms.deliveryItems || [],
     status: normalizedStatus,
     createdBy: String(row[27] || ''),
     createdAt: String(row[28] || ''),
@@ -12066,6 +12080,8 @@ function saveFestiveContract(token, payload) {
     var terms = festiveContractNormalizeTerms_(payload.terms || []);
     var normalizedStatus = festiveNormalizeContractStatus_(payload.contractStatus || payload.status, 'ACTIVE');
     var partyDetails = {
+      deliveryItems: existingRow && payload.deliveryItemsText === undefined
+        ? festiveContractRead_(existingRow).deliveryItems : festiveDeliveryItems_(payload.deliveryItemsText),
       contractTitle: String(payload.contractTitle || ''), validUntil: String(payload.validUntil || ''),
       paymentNotes: String(payload.paymentNotes || ''), termDays: String(payload.termDays || ''), contractStatus: normalizedStatus,
       templateVersion: String(payload.templateVersion || ''),
@@ -12169,9 +12185,9 @@ function deleteFestiveContract(token, contractId) {
     var targetRow = null;
     for (var i = 1; i < rows.length; i++) {
       if (String(rows[i][0] || '') === cleanId) {
+        if (targetRow) throw new Error('Trùng ID nội bộ. Không thể xác định bản cần xóa.');
         targetRowIndex = i + 1;
         targetRow = rows[i];
-        break;
       }
     }
     if (!targetRow) {
@@ -12294,6 +12310,9 @@ function saveFestiveContractAppendix(token, payload) {
     if (!isFinite(revisedAmount) || revisedAmount <= 0) throw new Error('VALIDATION: Giá trị hợp đồng điều chỉnh phải lớn hơn 0.');
     var terms = festiveContractNormalizeTerms_(payload.terms || []);
     var cleanNumber = String(payload.appendixNumber).trim();
+    var deliveryItems = existingRow && payload.deliveryItemsText === undefined
+      ? festiveContractAppendixRead_(existingRow).deliveryItems : festiveDeliveryItems_(payload.deliveryItemsText);
+    var termsJson = JSON.stringify(deliveryItems.length ? { terms: terms, deliveryItems: deliveryItems } : terms);
     for (var i = 1; i < rows.length; i++) {
       if (editId && String(rows[i][0] || '').trim() === editId) continue;
       if (String(rows[i][1] || '').trim().toLowerCase() === cleanNumber.toLowerCase() &&
@@ -12317,7 +12336,7 @@ function saveFestiveContractAppendix(token, payload) {
         contract.festiveWarehouse,
         appendixDate,
         revisedAmount,
-        JSON.stringify(terms),
+        termsJson,
         String(existingRow[7] || actor.username || ''),
         existingRow[8] || now,
         now,
@@ -12330,7 +12349,7 @@ function saveFestiveContractAppendix(token, payload) {
     }
     var row = [
       Utilities.getUuid(), cleanNumber, contract.contractId, contract.festiveWarehouse,
-      appendixDate, revisedAmount, JSON.stringify(terms), String(actor.username || ''), now, now, '', ''
+      appendixDate, revisedAmount, termsJson, String(actor.username || ''), now, now, '', ''
     ];
     sheet.appendRow(row);
     SpreadsheetApp.flush();
@@ -12435,6 +12454,7 @@ function festiveContractAppendixRead_(row) {
   try {
     var parsedTerms = JSON.parse(String(row[6] || '[]'));
     if (Array.isArray(parsedTerms)) terms = parsedTerms;
+    else if (parsedTerms && Array.isArray(parsedTerms.terms)) terms = parsedTerms.terms;
   } catch (error) {
     terms = [];
   }
@@ -12445,6 +12465,7 @@ function festiveContractAppendixRead_(row) {
     festiveWarehouse: String(row[3] || '').trim().toUpperCase(),
     appendixDate: festiveFormatIsoDate_(row[4]),
     revisedAmount: Number(row[5]) || 0,
+    deliveryItems: parsedTerms && parsedTerms.deliveryItems || [],
     terms: terms,
     createdBy: String(row[7] || ''),
     createdAt: String(row[8] || ''),
@@ -12467,7 +12488,7 @@ function getFestiveContractAppendices(token, contractId) {
     for (var i = 1; i < rows.length; i++) {
       if (String(rows[i][2] || '').trim() === targetId) appendices.push(festiveContractAppendixRead_(rows[i]));
     }
-    return { success: true, appendices: appendices };
+    return { success: true, contract: contractResult.contract, appendices: appendices };
   } catch (error) {
     Logger.log('getFestiveContractAppendices error: ' + error);
     return { success: false, message: String(error && error.message || error) };
