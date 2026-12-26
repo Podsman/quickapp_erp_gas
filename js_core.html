@@ -2693,16 +2693,25 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                     window.applyQuickAppClientUpdate = function () {
                         const banner = document.getElementById('quickappVersionUpdateBanner');
-                        if (banner) {
-                            const btn = banner.querySelector('button[onclick*="applyQuickAppClientUpdate"]');
-                            if (btn) {
-                                btn.disabled = true;
-                                btn.innerHTML = '<i class="fa-solid fa-rotate fa-spin"></i><span>Đang cập nhật...</span>';
-                            }
+                        const btn = banner ? banner.querySelector('button[onclick*="applyQuickAppClientUpdate"]') : null;
+                        if (btn) {
+                            btn.disabled = true;
+                            btn.innerHTML = '<i class="fa-solid fa-rotate fa-spin"></i><span>Đang cập nhật...</span>';
                         }
                         clearStaleClientCaches();
                         const freshUrl = buildFreshReloadUrl(_latestBuildInfo);
-                        let navigated = false;
+                        const isGasSandboxIframe = typeof window !== 'undefined' &&
+                            window.location &&
+                            /(?:^|\.)googleusercontent\.com$/i.test(String(window.location.hostname || ''));
+
+                        // 1. Báo cho Electron Desktop shell (top frame) reload cửa sổ chính nếu có
+                        try {
+                            if (window.top && window.top !== window && typeof window.top.postMessage === 'function') {
+                                window.top.postMessage({ type: 'QUICKAPP_RELOAD_TOP', url: freshUrl || '' }, '*');
+                            }
+                        } catch (e) {}
+
+                        // 2. Điều hướng top frame bằng user-activated anchor (chuẩn Google Apps Script HtmlService)
                         if (freshUrl) {
                             try {
                                 const a = document.createElement('a');
@@ -2711,19 +2720,23 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 a.style.display = 'none';
                                 document.body.appendChild(a);
                                 a.click();
-                                navigated = true;
                             } catch (e) {}
-                            if (!navigated) {
-                                try {
-                                    const opened = window.open(freshUrl, '_top');
-                                    if (opened) navigated = true;
-                                } catch (e) {}
-                            }
                         }
-                        // Fallback nếu môi trường nhúng/Electron chặn điều hướng _top
-                        setTimeout(function () {
-                            try { window.location.reload(); } catch (e) {}
-                        }, navigated ? 1200 : 100);
+
+                        // 3. TUYỆT ĐỐI KHÔNG gọi window.location.reload() trong iframe userCodeAppPanel của GAS
+                        // (vì reload trực tiếp iframe googleusercontent.com sẽ gây trắng màn hình).
+                        if (!isGasSandboxIframe) {
+                            setTimeout(function () {
+                                try { window.location.reload(); } catch (e) {}
+                            }, 800);
+                        } else {
+                            setTimeout(function () {
+                                if (btn) {
+                                    btn.disabled = false;
+                                    btn.innerHTML = '<i class="fa-solid fa-rotate"></i><span>Nhấn Ctrl+R để tải lại</span>';
+                                }
+                            }, 4500);
+                        }
                     };
 
                     window.checkQuickAppClientVersion = function (force) {

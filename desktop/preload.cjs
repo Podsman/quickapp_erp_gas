@@ -78,6 +78,14 @@ if (isGasAppFrame()) {
     createTenantSpreadsheet: () => ipcRenderer.invoke('quickapp:create-tenant-spreadsheet'),
     saveTenantProfile: profile => ipcRenderer.invoke('quickapp:save-tenant-profile', profile),
     getAppVersion: () => ipcRenderer.invoke('quickapp:get-app-version'),
-    checkForUpdates: () => ipcRenderer.invoke('quickapp:check-for-updates')
+    checkForUpdates: () => ipcRenderer.invoke('quickapp:check-for-updates'),
+    reloadApp: url => ipcRenderer.invoke('quickapp:reload-app', { url })
   }));
+
+  // Lắng nghe yêu cầu tải lại từ iframe nội bộ Google Apps Script (tránh reload iframe con gây trắng màn hình)
+  window.addEventListener('message', event => {
+    const data = event && event.data;
+    if (!data || data.type !== 'QUICKAPP_RELOAD_TOP') return;
+    ipcRenderer.invoke('quickapp:reload-app', { url: String(data.url || '') }).catch(() => {});
+  });
 }

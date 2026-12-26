@@ -636,6 +636,22 @@ function registerBridgeHandlers() {
     return desktopAutoUpdater.checkForUpdates({ manual: true });
   });
 
+  ipcMain.handle('quickapp:reload-app', async (event, payload) => {
+    assertTrustedSender(event);
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
+    const requestedUrl = String(payload && payload.url || '').trim();
+    if (requestedUrl && isAllowedAppNavigation(requestedUrl, configuredGasUrl, trustedGoogleusercontentUrl)) {
+      await mainWindow.loadURL(requestedUrl);
+      return { ok: true, reloadedUrl: requestedUrl };
+    }
+    if (configuredGasUrl) {
+      await mainWindow.loadURL(configuredGasUrl);
+      return { ok: true, reloadedUrl: configuredGasUrl };
+    }
+    mainWindow.reload();
+    return { ok: true };
+  });
+
   ipcMain.handle('quickapp:get-device-fingerprint', async event => {
     assertTrustedSender(event);
     return getDeviceFingerprint();
