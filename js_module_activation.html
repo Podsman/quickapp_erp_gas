@@ -117,6 +117,50 @@
             return Math.max(Date.now(), highestSeenNowMs);
         }
 
+        let cachedTopDesktopFingerprint_ = null;
+        let pendingTopDesktopFingerprintPromise_ = null;
+
+        function requestDesktopHardwareFingerprintFromTop_(timeoutMs = 800) {
+            if (cachedTopDesktopFingerprint_ !== null) {
+                return Promise.resolve(cachedTopDesktopFingerprint_);
+            }
+            if (pendingTopDesktopFingerprintPromise_) {
+                return pendingTopDesktopFingerprintPromise_;
+            }
+            if (typeof window === 'undefined' || !window.top || window.top === window ||
+                typeof window.addEventListener !== 'function' || typeof window.top.postMessage !== 'function') {
+                cachedTopDesktopFingerprint_ = '';
+                return Promise.resolve('');
+            }
+            pendingTopDesktopFingerprintPromise_ = new Promise(resolve => {
+                const requestId = 'hwid_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+                let settled = false;
+                const finish = value => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    try { window.removeEventListener('message', onMessage); } catch (e) {}
+                    const clean = String(value || '').trim();
+                    cachedTopDesktopFingerprint_ = clean;
+                    pendingTopDesktopFingerprintPromise_ = null;
+                    resolve(clean);
+                };
+                const onMessage = event => {
+                    const data = event && event.data;
+                    if (!data || data.type !== 'QUICKAPP_HWID_RESPONSE' || String(data.requestId || '') !== requestId) return;
+                    finish(data.fingerprint || '');
+                };
+                const timer = setTimeout(() => finish(''), timeoutMs);
+                window.addEventListener('message', onMessage);
+                try {
+                    window.top.postMessage({ type: 'QUICKAPP_GET_HWID', requestId }, '*');
+                } catch (e) {
+                    finish('');
+                }
+            });
+            return pendingTopDesktopFingerprintPromise_;
+        }
+
         async function getWebId() {
             if (hasDesktopHardwareBridge()) {
                 const fp = await window.quickappDesktop.getDeviceFingerprint();
@@ -127,6 +171,15 @@
                 safeStorageSet(WEB_ID_STORAGE_KEY, hwWebId);
                 setWebId(hwWebId);
                 return hwWebId;
+            }
+            const topFp = await requestDesktopHardwareFingerprintFromTop_(800);
+            if (topFp) {
+                const hwWebId = normalizeWebId('WEB-' + topFp);
+                if (hwWebId) {
+                    safeStorageSet(WEB_ID_STORAGE_KEY, hwWebId);
+                    setWebId(hwWebId);
+                    return hwWebId;
+                }
             }
             let webId = normalizeWebId(currentWebId) || normalizeWebId(safeStorageGet(WEB_ID_STORAGE_KEY));
             if (!webId) {

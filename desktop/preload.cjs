@@ -82,10 +82,32 @@ if (isGasAppFrame()) {
     reloadApp: url => ipcRenderer.invoke('quickapp:reload-app', { url })
   }));
 
-  // Lắng nghe yêu cầu tải lại từ iframe nội bộ Google Apps Script (tránh reload iframe con gây trắng màn hình)
+  // Lắng nghe yêu cầu từ iframe nội bộ Google Apps Script (reload cửa sổ chính & lấy mã phần cứng HWID cố định theo máy)
   window.addEventListener('message', event => {
     const data = event && event.data;
-    if (!data || data.type !== 'QUICKAPP_RELOAD_TOP') return;
-    ipcRenderer.invoke('quickapp:reload-app', { url: String(data.url || '') }).catch(() => {});
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'QUICKAPP_RELOAD_TOP') {
+      ipcRenderer.invoke('quickapp:reload-app', { url: String(data.url || '') }).catch(() => {});
+      return;
+    }
+    if (data.type === 'QUICKAPP_GET_HWID' && event.source && typeof event.source.postMessage === 'function') {
+      const requestId = String(data.requestId || '');
+      const targetOrigin = (event.origin && event.origin !== 'null') ? event.origin : '*';
+      ipcRenderer.invoke('quickapp:get-device-fingerprint')
+        .then(fingerprint => {
+          event.source.postMessage({
+            type: 'QUICKAPP_HWID_RESPONSE',
+            requestId,
+            fingerprint: String(fingerprint || '').trim()
+          }, targetOrigin);
+        })
+        .catch(() => {
+          event.source.postMessage({
+            type: 'QUICKAPP_HWID_RESPONSE',
+            requestId,
+            fingerprint: ''
+          }, targetOrigin);
+        });
+    }
   });
 }
