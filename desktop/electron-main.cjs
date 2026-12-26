@@ -9,6 +9,7 @@ const {
   approveAppRedirect,
   DESKTOP_APP_ORIGIN,
   isAllowedExternalPurchaseUrl,
+  isAllowedGasSubframeRedirect,
   isAllowedAppNavigation,
   validateConfiguredAppUrl
 } = require('./navigation.cjs');
@@ -639,6 +640,7 @@ function registerBridgeHandlers() {
   ipcMain.handle('quickapp:reload-app', async (event, payload) => {
     assertTrustedSender(event);
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
+    trustedGoogleusercontentUrl = null;
     const requestedUrl = String(payload && payload.url || '').trim();
     if (requestedUrl && isAllowedAppNavigation(requestedUrl, configuredGasUrl, trustedGoogleusercontentUrl)) {
       await mainWindow.loadURL(requestedUrl);
@@ -1156,7 +1158,13 @@ function installMenu() {
           label: 'Tải lại ứng dụng',
           accelerator: 'CmdOrCtrl+R',
           click: () => {
-            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.reload();
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            trustedGoogleusercontentUrl = null;
+            if (configuredGasUrl) {
+              mainWindow.loadURL(configuredGasUrl).catch(() => mainWindow.reload());
+            } else {
+              mainWindow.reload();
+            }
           }
         },
         {
@@ -1231,7 +1239,9 @@ function createWindow(startUrl) {
 
   mainWindow.webContents.on('will-redirect', (event, targetUrl, _isInPlace, isMainFrame) => {
     if (isMainFrame === false) {
-      event.preventDefault();
+      if (!isAllowedGasSubframeRedirect(targetUrl)) {
+        event.preventDefault();
+      }
       return;
     }
     const approval = approveAppRedirect(

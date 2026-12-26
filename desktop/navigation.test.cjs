@@ -4,6 +4,7 @@ const {
   approveAppRedirect,
   isAllowedDesktopAppUrl,
   isAllowedExternalPurchaseUrl,
+  isAllowedGasSubframeRedirect,
   isAllowedAppNavigation,
   validateConfiguredAppUrl
 } = require('./navigation.cjs');
@@ -45,4 +46,12 @@ test('only the configured license shop can be opened outside the desktop shell',
   assert.equal(isAllowedExternalPurchaseUrl('https://xpods.vn/license-shop.html'), true);
   assert.equal(isAllowedExternalPurchaseUrl('https://xpods.vn/other.html'), false);
   assert.equal(isAllowedExternalPurchaseUrl('https://evil.example/license-shop.html'), false);
+});
+
+test('GAS sandbox subframe redirects are allowed only for script.google.com and googleusercontent.com', () => {
+  assert.equal(isAllowedGasSubframeRedirect('https://n-abc123-0lu-script.googleusercontent.com/userCodeAppPanel'), true);
+  assert.equal(isAllowedGasSubframeRedirect('https://script.googleusercontent.com/macros/echo?user_content_key=1'), true);
+  assert.equal(isAllowedGasSubframeRedirect('https://script.google.com/macros/s/AbCd_123/exec'), true);
+  assert.equal(isAllowedGasSubframeRedirect('http://script.google.com/macros/s/AbCd_123/exec'), false);
+  assert.equal(isAllowedGasSubframeRedirect('https://evil.example/userCodeAppPanel'), false);
 });

@@ -47,6 +47,19 @@ function isAllowedExternalPurchaseUrl(rawUrl) {
   return rawUrl === LICENSE_SHOP_URL;
 }
 
+function isAllowedGasSubframeRedirect(rawUrl) {
+  try {
+    const url = new URL(String(rawUrl || ''));
+    if (url.protocol !== 'https:') return false;
+    const host = url.hostname.toLowerCase();
+    return host === 'script.google.com' ||
+      host === 'script.googleusercontent.com' ||
+      host.endsWith('.googleusercontent.com');
+  } catch {
+    return false;
+  }
+}
+
 function approveAppRedirect(targetUrl, currentUrl, configuredAppUrl, trustedGoogleusercontentUrl) {
   if (isAllowedDesktopAppUrl(targetUrl)) {
     return { allowed: true, trustedGoogleusercontentUrl };
@@ -76,6 +89,7 @@ module.exports = {
   approveAppRedirect,
   isAllowedDesktopAppUrl,
   isAllowedExternalPurchaseUrl,
+  isAllowedGasSubframeRedirect,
   isAllowedAppNavigation,
   isConfiguredAppPage,
   validateConfiguredAppUrl
