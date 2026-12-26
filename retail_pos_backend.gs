@@ -314,11 +314,80 @@ function retailPosNormalizeDate_(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
 }
 
+function retailPosAutoResolveBranchFromWarehouseConfig_(branch, branchSheet) {
+  var code = String(branch || '').trim().toUpperCase();
+  if (!code || code === 'ALL') return null;
+  var ss = branchSheet && typeof branchSheet.getParent === 'function'
+    ? branchSheet.getParent()
+    : (typeof retailPosGetSpreadsheet_ === 'function' ? retailPosGetSpreadsheet_() : null);
+  if (!ss || typeof ss.getSheetByName !== 'function') return null;
+  var cfgSheet = ss.getSheetByName('Config_Warehouse');
+  if (!cfgSheet || cfgSheet.getLastRow() < 2) return null;
+
+  var rows = cfgSheet.getDataRange().getValues();
+  var headers = rows[0].map(function(v) {
+    return String(v || '').trim().toUpperCase().replace(/[\s_]+/g, '');
+  });
+  var deptIdx = headers.indexOf('DEPT');
+  if (deptIdx < 0) deptIdx = headers.indexOf('STORECODE');
+  if (deptIdx < 0) deptIdx = 0;
+  var whIdx = headers.indexOf('WAREHOUSE');
+  var nameIdx = headers.indexOf('STORENAME');
+  if (nameIdx < 0) nameIdx = headers.indexOf('NAME');
+  var regionIdx = headers.indexOf('PRICEREGION');
+  if (regionIdx < 0) regionIdx = headers.indexOf('REGION');
+
+  var found = null;
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+    var dept = String(row[deptIdx] || '').trim().toUpperCase();
+    var wh = whIdx >= 0 ? String(row[whIdx] || '').trim().toUpperCase() : '';
+    if (dept === code || (wh && wh === code)) {
+      found = row;
+      break;
+    }
+  }
+  if (!found) return null;
+
+  var warehouse = (whIdx >= 0 && String(found[whIdx] || '').trim())
+    ? String(found[whIdx]).trim().toUpperCase()
+    : code;
+  var allowedRegions = retailPosAllowedPriceRegions_();
+  var rawRegion = regionIdx >= 0 ? String(found[regionIdx] || '').trim().toUpperCase() : '';
+  var region = allowedRegions.includes(rawRegion) ? rawRegion : '';
+  if (!region) {
+    var hint = (code + ' ' + warehouse + ' ' + (nameIdx >= 0 ? String(found[nameIdx] || '') : '')).toUpperCase();
+    if ((hint.indexOf('HANOI') !== -1 || hint.indexOf('HA NOI') !== -1 || hint.indexOf('HN') !== -1 || hint.indexOf('XUAN DIEU') !== -1 || hint.indexOf('SYRENA') !== -1) && allowedRegions.includes('HN')) {
+      region = 'HN';
+    } else if (allowedRegions.includes('HCM')) {
+      region = 'HCM';
+    } else {
+      region = allowedRegions[0] || 'HCM';
+    }
+  }
+  var defaultRegisters = ['Quầy 01', 'Quầy 02', 'POS-01', 'POS-02', 'REG-01'];
+  try {
+    if (branchSheet && typeof branchSheet.appendRow === 'function') {
+      branchSheet.appendRow([code, warehouse, region, true, defaultRegisters.join(',')]);
+    }
+  } catch (appendErr) {}
+  return {
+    branch: code,
+    warehouse: warehouse,
+    priceRegion: region,
+    registers: defaultRegisters.map(function(v) { return v.toLowerCase(); })
+  };
+}
+
 function retailPosGetBranchConfig_(branch, sheet) {
   var data = sheet.getDataRange().getValues();
   var matches = [];
   for (var i = 1; i < data.length; i++) {
     if (String(data[i][0] || '').trim().toUpperCase() === branch) matches.push(data[i]);
+  }
+  if (matches.length === 0) {
+    var autoResolved = retailPosAutoResolveBranchFromWarehouseConfig_(branch, sheet);
+    if (autoResolved) return autoResolved;
   }
   if (matches.length !== 1) throw new Error('BRANCH_CONFIGURATION: Chi nhánh POS chưa được cấu hình duy nhất.');
   var row = matches[0];
