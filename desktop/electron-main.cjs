@@ -1215,20 +1215,67 @@ function createWindow(startUrl) {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedAppNavigation(url, configuredGasUrl, trustedGoogleusercontentUrl)) {
+    const cleanUrl = String(url || '').trim();
+    // Cho phép mở cửa sổ Xem trước bản in (Print Preview) được tạo qua window.open('', '_blank')
+    if (!cleanUrl || cleanUrl === 'about:blank') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1200,
+          height: 860,
+          autoHideMenuBar: false,
+          title: `Xem trước bản in — ${APP_PRODUCT_NAME}`,
+          icon: getAppIconPath(),
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            webSecurity: true
+          }
+        }
+      };
+    }
+    if (isAllowedAppNavigation(cleanUrl, configuredGasUrl, trustedGoogleusercontentUrl)) {
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.loadURL(url).catch(error => {
+        mainWindow.loadURL(cleanUrl).catch(error => {
           console.error('Unable to reload app window to updated URL:', error);
         });
       }
       return { action: 'deny' };
     }
-    if (isAllowedExternalPurchaseUrl(url)) {
-      shell.openExternal(url).catch(error => {
+    if (isAllowedExternalPurchaseUrl(cleanUrl)) {
+      shell.openExternal(cleanUrl).catch(error => {
         console.error('Unable to open the Podsman Enterprise license shop:', error);
       });
     }
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('did-create-window', childWindow => {
+    const printMenu = Menu.buildFromTemplate([
+      {
+        label: 'In ấn',
+        submenu: [
+          {
+            label: 'In trang này',
+            accelerator: 'CmdOrCtrl+P',
+            click: () => {
+              if (!childWindow.isDestroyed()) {
+                childWindow.webContents.print({ silent: false, printBackground: true }, () => {});
+              }
+            }
+          },
+          { type: 'separator' },
+          { role: 'close', label: 'Đóng cửa sổ in' }
+        ]
+      }
+    ]);
+    childWindow.setMenu(printMenu);
+    childWindow.webContents.on('will-navigate', (event, targetUrl) => {
+      if (targetUrl && targetUrl !== 'about:blank') {
+        event.preventDefault();
+      }
+    });
   });
 
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {

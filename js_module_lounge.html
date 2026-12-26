@@ -3098,13 +3098,88 @@
         };
 
         // ==========================================================================
-        // MOVEMENT LOUNGE LOGIC (KHO NVL CHUẨN HÓA MASTER PRODUCT CACHE & KHO)
+        // MOVEMENT LOUNGE LOGIC (ĐỒNG BỘ TỪ DANH SÁCH ĐỒ KHÔ — SỔ 3 BƯỚC)
         // ==========================================================================
+        const LOUNGE_STOCK_DRY_CACHE_KEY = 'lounge_stock_dry_cache_v2';
+
+        function mapDryFoodSafetyItemsToLoungeStock_(dryItems) {
+            const list = Array.isArray(dryItems) ? dryItems : [];
+            const seen = new Map();
+            list.forEach((item, idx) => {
+                if (!item) return;
+                const code = String(item.code || item.id || ('DRY-' + (idx + 1))).trim();
+                const name = String(item.name || code).trim();
+                const unit = String(item.unit || 'g').trim();
+                const qty = parseFloat(item.qty);
+                const stock = Number.isFinite(qty) ? qty : 0;
+                const cat = String(item.cat3 || item.cat2 || 'Đồ khô (Bước 1 - II)').trim();
+                const key = code.toUpperCase() + '||' + name.toUpperCase();
+                if (seen.has(key)) {
+                    const prev = seen.get(key);
+                    prev.stock = Number((prev.stock + stock).toFixed(3));
+                } else {
+                    seen.set(key, {
+                        code,
+                        name,
+                        cat,
+                        unit,
+                        stock: Number(stock.toFixed(3)),
+                        min: 5,
+                        status: stock <= 5 ? 'low' : 'ok'
+                    });
+                }
+            });
+            return Array.from(seen.values());
+        }
+
+        function syncLoungeStockFromDryStep_() {
+            // Xóa cache mẫu cũ (Ag Bột Ớt...) nếu còn tồn tại
+            try { localStorage.removeItem('lounge_stock_cache'); } catch (e) { }
+
+            let dryItems = [];
+            if (typeof foodSafetyState !== 'undefined' && Array.isArray(foodSafetyState.step1) && foodSafetyState.step1.length > 0) {
+                dryItems = foodSafetyState.step1.filter(i => i && !i.isFresh);
+            } else {
+                const todayKey = (typeof foodSafetyState !== 'undefined' && foodSafetyState.date)
+                    ? foodSafetyState.date
+                    : new Date().toISOString().split('T')[0];
+                try {
+                    const cachedFs = localStorage.getItem('cached_food_safety_' + todayKey);
+                    if (cachedFs) {
+                        const parsed = JSON.parse(cachedFs);
+                        if (parsed && Array.isArray(parsed.step1)) {
+                            dryItems = parsed.step1.filter(i => i && !i.isFresh);
+                        }
+                    }
+                } catch (e) { }
+            }
+
+            if (dryItems.length > 0) {
+                loungeStockStore = mapDryFoodSafetyItemsToLoungeStock_(dryItems);
+                try {
+                    localStorage.setItem(LOUNGE_STOCK_DRY_CACHE_KEY, JSON.stringify(loungeStockStore));
+                } catch (e) { }
+                renderLoungeStockTable();
+                updateLoungeStockBadge();
+                return true;
+            }
+            return false;
+        }
+
         function loadLoungeStockData() {
+            // Loại bỏ hoàn toàn cache mẫu cũ (Ag Bột Ớt, Ag Bột Quế...)
+            try { localStorage.removeItem('lounge_stock_cache'); } catch (e) { }
+
+            // 1. Ưu tiên lấy trực tiếp từ danh sách Đồ khô của Sổ 3 Bước
+            if (syncLoungeStockFromDryStep_()) {
+                return;
+            }
+
+            // 2. Nạp từ cache Đồ khô v2 nếu đã lưu trước đó
             try {
-                const cached = localStorage.getItem('lounge_stock_cache');
-                if (cached) {
-                    const parsed = JSON.parse(cached);
+                const cachedV2 = localStorage.getItem(LOUNGE_STOCK_DRY_CACHE_KEY);
+                if (cachedV2) {
+                    const parsed = JSON.parse(cachedV2);
                     if (Array.isArray(parsed) && parsed.length > 0) {
                         loungeStockStore = parsed;
                         renderLoungeStockTable();
@@ -3114,38 +3189,34 @@
                 }
             } catch (e) { }
 
-            const masterList = getAppMasterProductCache();
-            if (masterList && Array.isArray(masterList) && masterList.length > 0) {
-                const nvlKeywords = ['nguyên liệu', 'bơ', 'sữa', 'bột', 'cà phê hạt', 'syrup', 'siro', 'kem tươi', 'phô mai', 'topping', 'bao bì', 'ly giấy', 'ống hút'];
-                const nvlItems = [];
-                for (let i = 0; i < masterList.length; i++) {
-                    const product = masterList[i];
-                    if (!product) continue;
-                    const name = String(product.v || product.nameVn || product.name || '').toLowerCase();
-                    const category = String(product.cat3 || product.c2 || product.category || '').toLowerCase();
-                    const code = String(product.i || product.id || product.rawId || '');
-                    if (nvlKeywords.some(keyword => name.includes(keyword) || category.includes(keyword))) {
-                        nvlItems.push({
-                            code: code,
-                            name: product.v || product.nameVn || product.name || code,
-                            cat: product.cat3 || product.c2 || 'Nguyên Liệu Bar/Bếp',
-                            unit: product.u || product.unit || 'Kg',
-                            stock: 10,
-                            min: 5,
-                            status: 'ok'
-                        });
-                        if (nvlItems.length >= 25) break;
-                    }
-                }
-                if (nvlItems.length > 0) {
-                    loungeStockStore = nvlItems;
-                    try {
-                        localStorage.setItem('lounge_stock_cache', JSON.stringify(nvlItems));
-                    } catch (e) { }
-                }
-            }
+            // 3. Nếu chưa tải Sổ 3 Bước, tự gọi backend lấy danh sách Đồ khô (DRY) của ngày hôm nay
+            loungeStockStore = [];
             renderLoungeStockTable();
             updateLoungeStockBadge();
+
+            if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getDailyFoodSafetyData === 'function') {
+                const targetDate = (typeof foodSafetyState !== 'undefined' && foodSafetyState.date)
+                    ? foodSafetyState.date
+                    : new Date().toISOString().split('T')[0];
+                const token = (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || '');
+                const currentStore = localStorage.getItem('currentStore') || window.currentUserStore || '';
+                google.script.run
+                    .withSuccessHandler(res => {
+                        if (res && Array.isArray(res.data)) {
+                            const rawDry = res.data.filter(i => i && i.type === 'DRY');
+                            if (rawDry.length > 0) {
+                                loungeStockStore = mapDryFoodSafetyItemsToLoungeStock_(rawDry);
+                                try {
+                                    localStorage.setItem(LOUNGE_STOCK_DRY_CACHE_KEY, JSON.stringify(loungeStockStore));
+                                } catch (e) { }
+                                renderLoungeStockTable();
+                                updateLoungeStockBadge();
+                            }
+                        }
+                    })
+                    .withFailureHandler(() => { })
+                    .getDailyFoodSafetyData(targetDate, { token: token, store: currentStore });
+            }
         }
 
         function updateLoungeStockBadge() {
@@ -3202,7 +3273,7 @@
             if (qty && !isNaN(qty) && Number(qty) > 0) {
                 item.stock += Number(qty);
                 try {
-                    localStorage.setItem('lounge_stock_cache', JSON.stringify(loungeStockStore));
+                    localStorage.setItem(LOUNGE_STOCK_DRY_CACHE_KEY, JSON.stringify(loungeStockStore));
                 } catch (e) { }
                 renderLoungeStockTable();
                 if (typeof showToast === 'function') {
@@ -4155,6 +4226,9 @@
                 note: item.expiry || 'Trong ngày'
             }));
 
+            // Đồng bộ danh sách Đồ khô sang bảng Tồn kho NVL Movement Lounge
+            try { syncLoungeStockFromDryStep_(); } catch (e) { }
+
             // 2. Phân loại món nấu Bước 2 (COOKING)
             const rawStep2 = res.data.filter(i => i.type === 'COOKING');
             let generatedDishes = [];
@@ -5017,25 +5091,44 @@
                 return;
             }
 
-            const ROWS_PER_PAGE = 20;
+            const ROWS_PER_PAGE = 18;
             let css = `
-            @page { size: A4 landscape; margin: 5mm; }
-            body { font-family: 'Times New Roman', serif; font-size: 11px; margin: 0; line-height: 1.3; color: #000; }
-            .print-page { width: 285mm; height: 195mm; page-break-after: always; position: relative; padding: 10px; display: flex; flex-direction: column; }
-            .print-page:last-child { page-break-after: auto; }
-            .header-wrapper { display: flex; border-bottom: 2px double #000; padding-bottom: 5px; margin-bottom: 10px; }
+            @page { size: A4 landscape; margin: 6mm; }
+            * { box-sizing: border-box; }
+            body { font-family: 'Times New Roman', serif; font-size: 11px; margin: 0; padding: 0; line-height: 1.3; color: #000; background: #e2e8f0; }
+            .preview-toolbar { position: sticky; top: 0; z-index: 999; background: #0f172a; color: #fff; padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-family: system-ui, -apple-system, sans-serif; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
+            .preview-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+            .preview-btn { border: 1px solid #334155; background: #1e293b; color: #f8fafc; padding: 7px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+            .preview-btn.primary { background: #059669; border-color: #10b981; color: #fff; }
+            .print-page { width: 285mm; min-height: 192mm; height: auto; margin: 12px auto; background: #fff; padding: 8px 10px; box-shadow: 0 4px 18px rgba(15,23,42,0.14); display: block; page-break-after: always; break-after: page; page-break-inside: avoid; }
+            .print-page:last-child { page-break-after: auto; break-after: auto; }
+            .header-wrapper { display: flex; border-bottom: 2px double #000; padding-bottom: 5px; margin-bottom: 8px; break-inside: avoid; page-break-inside: avoid; }
             .header-left { flex: 1; text-align: left; font-weight: bold; font-size: 12px; }
             .header-right { width: 350px; text-align: center; font-weight: bold; font-size: 13px; display: flex; align-items: center; justify-content: center; }
-            .title-section { text-align: center; margin-bottom: 10px; }
+            .title-section { text-align: center; margin-bottom: 8px; break-after: avoid; page-break-after: avoid; }
             .main-title { font-size: 14px; font-weight: bold; text-transform: uppercase; }
-            table { width: 100%; border-collapse: collapse; font-size: 11px; }
-            th, td { border: 1px solid #000; padding: 4px 2px; text-align: center; vertical-align: middle; }
-            th { font-weight: bold; background-color: #f8f8f8; height: 35px; }
+            table { width: 100%; border-collapse: collapse; font-size: 10.5px; table-layout: auto; }
+            thead { display: table-header-group; }
+            tr { break-inside: avoid; page-break-inside: avoid; }
+            th, td { border: 1px solid #000; padding: 3px 3px; text-align: center; vertical-align: middle; word-wrap: break-word; }
+            th { font-weight: bold; background-color: #f8f8f8; height: 32px; }
             .text-left { text-align: left !important; padding-left: 5px; }
-            .tr-h { height: 25px; }
+            .tr-h { height: 22px; }
+            @media print {
+                body { background: #fff !important; }
+                .no-print { display: none !important; }
+                .print-page { width: 100% !important; min-height: 0 !important; height: auto !important; margin: 0 !important; padding: 0 !important; box-shadow: none !important; page-break-inside: auto !important; }
+            }
         `;
 
-            let html = `<html><head><title>SoKiemThuc3Buoc_${d}_${m}_${y}</title><style>${css}</style></head><body>`;
+            let html = `<html><head><title>SoKiemThuc3Buoc_${d}_${m}_${y}</title><style>${css}</style></head><body>` +
+                `<div class="preview-toolbar no-print">` +
+                    `<div style="font-size:13px;font-weight:700;">Xem trước bản in — Sổ Kiểm Thực 3 Bước (${d}/${m}/${y})</div>` +
+                    `<div class="preview-toolbar-actions">` +
+                        `<button type="button" class="preview-btn primary" onclick="window.print()">🖨️ In ngay (Ctrl+P)</button>` +
+                        `<button type="button" class="preview-btn" onclick="window.close()">Đóng</button>` +
+                    `</div>` +
+                `</div>`;
 
             function buildPage(formTitle, sectionTitle, tableContent) {
                 const cName = cfg.branchName || localStorage.getItem('currentStoreName') || ((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : "Annam Gourmet Distribution System");
