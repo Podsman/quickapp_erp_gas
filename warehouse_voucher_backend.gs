@@ -2798,3 +2798,224 @@ function updateWarehouseVoucherStatusDirect(token, voucherIdOrCode, newStatus, n
     return warehouseVoucherErrorResult_(error, 'STATUS_UPDATE_FAILED');
   }
 }
+
+/**
+ * Festive On-hand List API (phân quyền theo tài khoản & phân kho Festive được cấp quyền).
+ * Tổng hợp tồn kho chi tiết theo trạng thái:
+ * - physical: Tồn vật lý thực tế trên sổ cái kho Festive
+ * - reserved: Tồn giữ chỗ (chỉ tính các đơn trạng thái RESERVED theo chuẩn ERP)
+ * - available: Tồn khả dụng (physical - reserved)
+ * - pendingExport: Số lượng đang chờ xuất (phiếu xuất chưa hoàn thành)
+ * - unallocated: Nhu cầu từ các đơn chưa phân bổ/giữ chỗ (tham khảo)
+ * - netAvailable: Khả dụng ròng sau chờ xuất (physical - reserved - pendingExport)
+ */
+function getFestiveOnhandList(token, festiveWarehouse) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var requestedCode = String(festiveWarehouse || 'ALL').trim().toUpperCase();
+    var allAuthorized = (typeof warehouseFestiveMappingsOrEmpty_ === 'function'
+      ? warehouseFestiveMappingsOrEmpty_()
+      : []
+    ).filter(function(item) {
+      return purchaseBranchAllowed_(actor, item.branch);
+    });
+
+    if (!allAuthorized.length) {
+      throw new Error('FORBIDDEN: Tài khoản hiện tại chưa được cấp quyền truy cập kho Festive nào.');
+    }
+
+    var targetMappings = [];
+    if (!requestedCode || requestedCode === 'ALL') {
+      targetMappings = allAuthorized;
+    } else {
+      var resolved = warehouseResolveAuthorizedFestiveWarehouse_(actor, requestedCode);
+      targetMappings = [resolved];
+    }
+
+    var ss = getPurchaseSpreadsheet_();
+    var items = [];
+    var uniqueSkus = {};
+
+    targetMappings.forEach(function(mapping) {
+      var whCode = String(mapping.code || '').trim().toUpperCase();
+      var whName = String(mapping.name || whCode).trim();
+      var branchCode = String(mapping.branch || '').trim().toUpperCase();
+      if (!whCode) return;
+
+      var logData = warehouseLedgerDataForScope_(ss, whCode);
+      var skuMap = {};
+
+      function ensureSkuEntry(rawCode, name, unit) {
+        var codeKey = String(rawCode || '').trim().toUpperCase();
+        if (!codeKey) return null;
+        if (!skuMap[codeKey]) {
+          skuMap[codeKey] = {
+            warehouseCode: whCode,
+            warehouseName: whName,
+            branchCode: branchCode,
+            sku: String(rawCode || codeKey).trim(),
+            name: String(name || '').trim() || codeKey,
+            unit: String(unit || '').trim() || 'PCS',
+            physical: 0,
+            reserved: 0,
+            available: 0,
+            pendingExport: 0,
+            unallocated: 0,
+            netAvailable: 0,
+            reservedOrders: [],
+            status: 'OUT_OF_STOCK',
+            lastUpdated: ''
+          };
+        } else {
+          if ((!skuMap[codeKey].name || skuMap[codeKey].name === codeKey) && name) {
+            skuMap[codeKey].name = String(name).trim();
+          }
+          if ((!skuMap[codeKey].unit || skuMap[codeKey].unit === 'PCS') && unit) {
+            skuMap[codeKey].unit = String(unit).trim();
+          }
+        }
+        return skuMap[codeKey];
+      }
+
+      if (Array.isArray(logData) && logData.length > 1) {
+        for (var i = 1; i < logData.length; i++) {
+          var row = logData[i];
+          if (String(row[7] || '').trim().toUpperCase() !== whCode) continue;
+          var entry = ensureSkuEntry(row[2], row[3], row[4]);
+          if (!entry) continue;
+
+          var rowAction = String(row[1] || '').trim().toUpperCase();
+          var rowQty = Number(row[5]) || 0;
+          var rowStatus = String(row[11] || '').trim().toUpperCase();
+
+          if (rowAction === 'IMPORT' || rowAction === 'RETURN' || rowAction === 'TRANSFER_IN') {
+            if (!['CANCELLED', 'REJECTED', 'VOID', 'HỦY', 'ĐÃ HỦY'].includes(rowStatus)) {
+              entry.physical += rowQty;
+            }
+          } else if (['EXPORT', 'XUẤT', 'PXK', 'TRANSFER_OUT'].includes(rowAction)) {
+            if (['DONE', 'COMPLETED', 'HOÀN THÀNH', 'POSTED'].includes(rowStatus)) {
+              entry.physical -= rowQty;
+            } else if (!['CANCELLED', 'REJECTED', 'VOID', 'HỦY', 'ĐÃ HỦY'].includes(rowStatus)) {
+              entry.pendingExport += rowQty;
+            }
+          }
+
+          if (row[0]) {
+            try {
+              var ts = row[0] instanceof Date ? row[0].toISOString() : String(row[0]);
+              if (!entry.lastUpdated || ts > entry.lastUpdated) entry.lastUpdated = ts;
+            } catch (e) {}
+          }
+        }
+      }
+
+      if (typeof festiveReadReconciledOrders_ === 'function') {
+        try {
+          var ledgerRows = Array.isArray(logData) && logData.length > 1 ? logData.slice(1) : [];
+          var orders = festiveReadReconciledOrders_(actor, whCode, ledgerRows) || [];
+          orders.forEach(function(order) {
+            var orderStatus = String(order && order.status || '').trim().toUpperCase();
+            if (['CANCELLED', 'COMPLETED', 'DONE', 'DELIVERED', 'HỦY'].includes(orderStatus)) return;
+            var fulfillment = order && order.fulfillment ? order.fulfillment : {};
+            Object.keys(fulfillment).forEach(function(rawSku) {
+              var fLine = fulfillment[rawSku];
+              var remaining = Math.max(0, (Number(fLine && fLine.ordered) || 0) - (Number(fLine && fLine.posted) || 0));
+              if (!rawSku || remaining <= 0) return;
+              var entry = ensureSkuEntry(rawSku, fLine && fLine.name, fLine && fLine.unit);
+              if (!entry) return;
+              if (orderStatus === 'RESERVED') {
+                entry.reserved += remaining;
+                if (order.orderNumber && entry.reservedOrders.indexOf(order.orderNumber) === -1) {
+                  entry.reservedOrders.push(order.orderNumber);
+                }
+              } else {
+                entry.unallocated += remaining;
+              }
+            });
+          });
+        } catch (orderErr) {
+          Logger.log('getFestiveOnhandList order reconciliation warning for ' + whCode + ': ' + orderErr);
+        }
+      }
+
+      Object.keys(skuMap).forEach(function(codeKey) {
+        var entry = skuMap[codeKey];
+        entry.physical = Number(entry.physical.toFixed(4));
+        entry.reserved = Number(entry.reserved.toFixed(4));
+        entry.pendingExport = Number(entry.pendingExport.toFixed(4));
+        entry.unallocated = Number(entry.unallocated.toFixed(4));
+        entry.available = Number((entry.physical - entry.reserved).toFixed(4));
+        entry.netAvailable = Number((entry.physical - entry.reserved - entry.pendingExport).toFixed(4));
+
+        if (entry.physical < 0 || entry.available < 0) {
+          entry.status = 'NEGATIVE';
+        } else if (entry.physical <= 0 && entry.available <= 0) {
+          entry.status = 'OUT_OF_STOCK';
+        } else if (entry.physical > 0 && entry.available <= 0) {
+          entry.status = 'RESERVED_ONLY';
+        } else if (entry.available > 0 && entry.available <= 5) {
+          entry.status = 'LOW_STOCK';
+        } else {
+          entry.status = 'AVAILABLE';
+        }
+
+        uniqueSkus[codeKey] = true;
+        items.push(entry);
+      });
+    });
+
+    items.sort(function(a, b) {
+      if (a.warehouseCode !== b.warehouseCode) return a.warehouseCode.localeCompare(b.warehouseCode);
+      return a.sku.localeCompare(b.sku);
+    });
+
+    var summary = {
+      totalSkus: Object.keys(uniqueSkus).length,
+      totalRows: items.length,
+      totalPhysical: 0,
+      totalReserved: 0,
+      totalAvailable: 0,
+      totalPendingExport: 0,
+      totalUnallocated: 0,
+      availableCount: 0,
+      lowStockCount: 0,
+      reservedOnlyCount: 0,
+      outOfStockCount: 0,
+      negativeCount: 0
+    };
+
+    items.forEach(function(it) {
+      summary.totalPhysical += it.physical;
+      summary.totalReserved += it.reserved;
+      summary.totalAvailable += it.available;
+      summary.totalPendingExport += it.pendingExport;
+      summary.totalUnallocated += it.unallocated;
+      if (it.status === 'AVAILABLE') summary.availableCount += 1;
+      else if (it.status === 'LOW_STOCK') summary.lowStockCount += 1;
+      else if (it.status === 'RESERVED_ONLY') summary.reservedOnlyCount += 1;
+      else if (it.status === 'OUT_OF_STOCK') summary.outOfStockCount += 1;
+      else if (it.status === 'NEGATIVE') summary.negativeCount += 1;
+    });
+
+    summary.totalPhysical = Number(summary.totalPhysical.toFixed(4));
+    summary.totalReserved = Number(summary.totalReserved.toFixed(4));
+    summary.totalAvailable = Number(summary.totalAvailable.toFixed(4));
+    summary.totalPendingExport = Number(summary.totalPendingExport.toFixed(4));
+    summary.totalUnallocated = Number(summary.totalUnallocated.toFixed(4));
+
+    return {
+      success: true,
+      warehouse: requestedCode || 'ALL',
+      username: actor.username,
+      canManage: warehouseVoucherIsManager_(actor),
+      authorizedWarehouses: allAuthorized.map(function(m) {
+        return { code: m.code, name: m.name, branch: m.branch };
+      }),
+      items: items,
+      summary: summary,
+      generatedAt: new Date().toISOString()
+    };
+  } catch (error) {
+    return warehouseVoucherErrorResult_(error, 'FESTIVE_ONHAND_LIST_FAILED');
+  }
+}

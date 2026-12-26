@@ -11,7 +11,7 @@
                         <i class="fa-solid fa-gift"></i> Kho Hamper &amp; Quà Tết
                     </span>
                     <span class="hub-submodules-count-text text-xs font-bold text-slate-400"
-                        id="festiveWarehouseFunctionCount">16 / 16 chức năng</span>
+                        id="festiveWarehouseFunctionCount">17 / 17 chức năng</span>
                 </div>
                 <h1 class="hub-submodules-title text-2xl sm:text-3xl font-black text-slate-900 tracking-tight"
                     data-i18n="festive_warehouse_title">Nghiệp vụ Quản Lý Kho Hamper &amp; Vận Hành</h1>
@@ -349,6 +349,22 @@
                 </div>
                 <div class="hub-card-link">
                     <span>Xem báo cáo</span>
+                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                </div>
+            </button>
+            <!-- 15. ON-HAND LIST (TỒN KHO CHI TIẾT THEO TRẠNG THÁI) -->
+            <button type="button"
+                class="hub-submodule-card font-sans text-left text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+                id="hubCard-festive-onhand" onclick="launchFestiveWarehouseAction('ONHAND_LIST')">
+                <div>
+                    <div class="hub-card-icon-box" style="background: #ccfbf1; color: #0f766e;">
+                        <i class="fa-solid fa-cubes-stacked"></i>
+                    </div>
+                    <div class="hub-card-title">On-hand List (Tồn kho)</div>
+                    <div class="hub-card-desc">Tồn kho chi tiết theo kho &amp; trạng thái: Physical, Available, Reserved (giữ chỗ), Chờ xuất</div>
+                </div>
+                <div class="hub-card-link">
+                    <span>Tra cứu tồn</span>
                     <i class="fa-solid fa-chevron-right text-[10px]"></i>
                 </div>
             </button>
@@ -4172,3 +4188,167 @@
         </div>
     </div>
 </dialog>
+
+<!-- FESTIVE ON-HAND LIST FULLSCREEN MODAL (PHÂN QUYỀN & PHÂN KHO) -->
+<div id="festiveOnhandListModal" class="fixed inset-0 z-[100185] hidden bg-[#f8fafc] text-slate-800 flex flex-col overflow-hidden">
+    <!-- Top Header -->
+    <div class="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-2xs">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center text-lg shrink-0">
+                <i class="fa-solid fa-cubes-stacked"></i>
+            </div>
+            <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <h2 class="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">On-hand List — Tồn kho Festive</h2>
+                    <span id="festiveOnhandScopeBadge" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 text-teal-800 border border-teal-200">Tất cả kho được cấp quyền</span>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-0.5 truncate">Theo dõi tồn vật lý (Physical), giữ chỗ (Reserved), khả dụng (Available), chờ xuất &amp; nhu cầu đơn chưa giữ</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" onclick="loadFestiveOnhandList(true)"
+                class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition">
+                <i id="festiveOnhandRefreshIcon" class="fa-solid fa-rotate"></i>
+                <span>Làm mới</span>
+            </button>
+            <button type="button" onclick="exportFestiveOnhandListCsv()"
+                class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs transition">
+                <i class="fa-solid fa-file-csv"></i>
+                <span>Xuất Excel (CSV)</span>
+            </button>
+            <button type="button" onclick="closeFestiveOnhandListModal()"
+                class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition">
+                <i class="fa-solid fa-xmark"></i>
+                <span>Đóng</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Body Container -->
+    <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 max-w-[1680px] w-full mx-auto">
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs">
+                <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Tổng mã hàng (SKU)</div>
+                <div id="festiveOnhandKpiSkus" class="text-2xl font-black text-slate-900 mt-1 font-mono">0</div>
+                <div id="festiveOnhandKpiRowsSub" class="text-[11px] text-slate-400 mt-0.5">0 dòng tồn theo kho</div>
+            </div>
+            <div class="bg-white rounded-2xl border border-sky-200 p-3.5 shadow-2xs">
+                <div class="text-[11px] font-bold text-sky-700 uppercase tracking-wide">Tồn vật lý (Physical)</div>
+                <div id="festiveOnhandKpiPhysical" class="text-2xl font-black text-sky-900 mt-1 font-mono">0</div>
+                <div class="text-[11px] text-sky-600/80 mt-0.5">Thực tế trên sổ cái kho</div>
+            </div>
+            <div class="bg-white rounded-2xl border border-amber-200 p-3.5 shadow-2xs">
+                <div class="text-[11px] font-bold text-amber-700 uppercase tracking-wide">Tồn giữ chỗ (Reserved)</div>
+                <div id="festiveOnhandKpiReserved" class="text-2xl font-black text-amber-900 mt-1 font-mono">0</div>
+                <div class="text-[11px] text-amber-600/80 mt-0.5">Đang giữ cho đơn RESERVED</div>
+            </div>
+            <div class="bg-white rounded-2xl border border-emerald-200 p-3.5 shadow-2xs">
+                <div class="text-[11px] font-bold text-emerald-700 uppercase tracking-wide">Tồn khả dụng (Available)</div>
+                <div id="festiveOnhandKpiAvailable" class="text-2xl font-black text-emerald-800 mt-1 font-mono">0</div>
+                <div class="text-[11px] text-emerald-600/80 mt-0.5">Physical − Reserved</div>
+            </div>
+            <div class="bg-white rounded-2xl border border-rose-200 p-3.5 shadow-2xs col-span-2 sm:col-span-1">
+                <div class="text-[11px] font-bold text-rose-700 uppercase tracking-wide">Cần chú ý / Hết khả dụng</div>
+                <div id="festiveOnhandKpiAlerts" class="text-2xl font-black text-rose-700 mt-1 font-mono">0</div>
+                <div id="festiveOnhandKpiAlertsSub" class="text-[11px] text-rose-600/80 mt-0.5">Giữ chỗ hết / Hết / Âm</div>
+            </div>
+        </div>
+
+        <!-- Filters Toolbar -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs space-y-3">
+            <div class="flex flex-wrap items-center gap-3">
+                <div class="flex items-center gap-2">
+                    <label for="festiveOnhandWarehouseFilter" class="text-xs font-bold text-slate-600 whitespace-nowrap">
+                        <i class="fa-solid fa-warehouse text-teal-600 mr-1"></i>Kho Festive:
+                    </label>
+                    <select id="festiveOnhandWarehouseFilter" onchange="loadFestiveOnhandList(true)"
+                        class="min-w-[220px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none">
+                        <option value="ALL">Tất cả kho Festive được cấp quyền</option>
+                    </select>
+                </div>
+
+                <div class="relative flex-1 min-w-[240px]">
+                    <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input type="text" id="festiveOnhandSearchInput" oninput="renderFestiveOnhandList()"
+                        placeholder="Tìm theo mã SKU, tên sản phẩm, mã kho, hoặc mã đơn giữ chỗ..."
+                        class="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 bg-slate-50/70 text-xs font-medium text-slate-800 focus:bg-white focus:border-teal-500 focus:outline-none">
+                </div>
+
+                <div id="festiveOnhandUpdatedAt" class="text-[11px] font-semibold text-slate-400 ml-auto"></div>
+            </div>
+
+            <!-- Status Filter Pills -->
+            <div class="flex flex-wrap items-center gap-1.5" id="festiveOnhandStatusPills">
+                <button type="button" data-onhand-filter="ALL" onclick="setFestiveOnhandStatusFilter('ALL')"
+                    class="festive-onhand-pill active px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer bg-slate-900 text-white border-slate-900">
+                    Tất cả
+                </button>
+                <button type="button" data-onhand-filter="AVAILABLE_POS" onclick="setFestiveOnhandStatusFilter('AVAILABLE_POS')"
+                    class="festive-onhand-pill px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50">
+                    Available (Khả dụng &gt; 0)
+                </button>
+                <button type="button" data-onhand-filter="PHYSICAL_POS" onclick="setFestiveOnhandStatusFilter('PHYSICAL_POS')"
+                    class="festive-onhand-pill px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer bg-white text-sky-700 border-sky-200 hover:bg-sky-50">
+                    Physical (Vật lý &gt; 0)
+                </button>
+                <button type="button" data-onhand-filter="RESERVED_POS" onclick="setFestiveOnhandStatusFilter('RESERVED_POS')"
+                    class="festive-onhand-pill px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer bg-white text-amber-700 border-amber-200 hover:bg-amber-50">
+                    Reserved (Đang giữ chỗ)
+                </button>
+                <button type="button" data-onhand-filter="RESERVED_ONLY" onclick="setFestiveOnhandStatusFilter('RESERVED_ONLY')"
+                    class="festive-onhand-pill px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer bg-white text-orange-700 border-orange-200 hover:bg-orange-50">
+                    Đã giữ chỗ hết
+                </button>
+                <button type="button" data-onhand-filter="PENDING_EXPORT" onclick="setFestiveOnhandStatusFilter('PENDING_EXPORT')"
+                    class="festive-onhand-pill px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50">
+                    Có chờ xuất
+                </button>
+                <button type="button" data-onhand-filter="LOW_STOCK" onclick="setFestiveOnhandStatusFilter('LOW_STOCK')"
+                    class="festive-onhand-pill px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer bg-white text-yellow-700 border-yellow-200 hover:bg-yellow-50">
+                    Sắp hết (&le; 5)
+                </button>
+                <button type="button" data-onhand-filter="OUT_OR_NEG" onclick="setFestiveOnhandStatusFilter('OUT_OR_NEG')"
+                    class="festive-onhand-pill px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer bg-white text-rose-700 border-rose-200 hover:bg-rose-50">
+                    Hết hàng / Âm tồn
+                </button>
+            </div>
+        </div>
+
+        <!-- Status / Error Message -->
+        <div id="festiveOnhandStatusBox" class="hidden rounded-xl border px-4 py-2.5 text-xs font-semibold"></div>
+
+        <!-- Data Table -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+            <div class="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between text-xs">
+                <span class="font-extrabold text-slate-700 uppercase tracking-wide">Danh sách tồn kho chi tiết (On-hand List)</span>
+                <span id="festiveOnhandVisibleCount" class="font-bold text-slate-500">0 dòng</span>
+            </div>
+            <div class="overflow-x-auto max-h-[58vh]">
+                <table class="w-full border-collapse text-left text-xs">
+                    <thead class="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[10.5px]">
+                        <tr>
+                            <th class="py-2.5 px-3 text-center w-10">STT</th>
+                            <th class="py-2.5 px-3 cursor-pointer hover:text-teal-700" onclick="sortFestiveOnhandList('warehouseCode')">Kho Festive <i class="fa-solid fa-sort text-[9px] ml-0.5 opacity-50"></i></th>
+                            <th class="py-2.5 px-3 cursor-pointer hover:text-teal-700" onclick="sortFestiveOnhandList('sku')">Mã SKU <i class="fa-solid fa-sort text-[9px] ml-0.5 opacity-50"></i></th>
+                            <th class="py-2.5 px-3 cursor-pointer hover:text-teal-700" onclick="sortFestiveOnhandList('name')">Tên sản phẩm <i class="fa-solid fa-sort text-[9px] ml-0.5 opacity-50"></i></th>
+                            <th class="py-2.5 px-2 text-center w-16">ĐVT</th>
+                            <th class="py-2.5 px-3 text-right cursor-pointer hover:text-sky-700" onclick="sortFestiveOnhandList('physical')">Physical<br><span class="text-[9px] font-medium normal-case text-slate-400">(Tồn vật lý)</span></th>
+                            <th class="py-2.5 px-3 text-right cursor-pointer hover:text-amber-700" onclick="sortFestiveOnhandList('reserved')">Reserved<br><span class="text-[9px] font-medium normal-case text-slate-400">(Giữ chỗ)</span></th>
+                            <th class="py-2.5 px-3 text-right cursor-pointer hover:text-emerald-700" onclick="sortFestiveOnhandList('available')">Available<br><span class="text-[9px] font-medium normal-case text-slate-400">(Khả dụng)</span></th>
+                            <th class="py-2.5 px-3 text-right cursor-pointer hover:text-indigo-700" onclick="sortFestiveOnhandList('pendingExport')">Chờ xuất</th>
+                            <th class="py-2.5 px-3 text-right cursor-pointer hover:text-slate-800" onclick="sortFestiveOnhandList('unallocated')">Chưa giữ chỗ</th>
+                            <th class="py-2.5 px-3 text-center">Trạng thái</th>
+                        </tr>
+                    </thead>
+                    <tbody id="festiveOnhandTableBody" class="divide-y divide-slate-100">
+                        <tr>
+                            <td colspan="11" class="py-12 text-center text-slate-400">Đang chờ tải dữ liệu tồn kho Festive...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
