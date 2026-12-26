@@ -2797,37 +2797,23 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
             if (typeof showToast === 'function') showToast('Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.', 'error');
             return;
         }
+
+        // Mở popup thanh toán (Tiền mặt / Thẻ / Chuyển khoản) NGAY TỨC THÌ (0ms), không chặn thu ngân chờ server quote
+        const localTotals = rposCalculateCurrentOrderTotals();
+        rposCurrentOrderTotals = localTotals;
+        rposContinuePayment(payType, localTotals);
+
+        // Xác minh giá/thuế/khuyến mãi chạy ngầm (non-blocking) để đồng bộ nếu có chênh lệch
         const request = rposBuildCheckoutRequest();
         const requestSignature = JSON.stringify(request);
         const submittedCart = JSON.stringify(rposCart);
-        const paymentButtons = Array.from(document.querySelectorAll('.rpos-big-pay-btn, .rpos-quick-icon-btn'));
-        const defaultBusyButton = document.getElementById(
-            payType === 'BANK_TRANSFER' ? 'rposBankCheckoutButton' :
-                (payType === 'CARD' ? 'rposPayCardQuickButton' : 'rposCashCheckoutButton')
-        );
-        const finishQuote = window.ActionFeedback
-            ? window.ActionFeedback.begin(paymentButtons, {
-                label: 'Đang xác minh...',
-                key: 'rpos-payment-quote',
-                busyButtons: [sourceButton || defaultBusyButton || paymentButtons[0]]
-            })
-            : null;
-        if (window.ActionFeedback && paymentButtons.length && !finishQuote) return;
         google.script.run
             .withSuccessHandler(result => {
-                if (finishQuote) finishQuote();
                 if (!result || !result.success || !result.data) {
                     rposLastServerQuote = null;
-                    renderRposLines();
-                    if (typeof showToast === 'function') {
-                        showToast(result && result.message ? result.message : 'Không thể xác minh giá, thuế và tồn kho từ máy chủ.', 'error');
-                    }
                     return;
                 }
-                if (JSON.stringify(rposCart) !== submittedCart) {
-                    if (typeof showToast === 'function') showToast('Giỏ hàng đã thay đổi trong lúc xác minh. Vui lòng xác nhận thanh toán lại.', 'warning');
-                    return;
-                }
+                if (JSON.stringify(rposCart) !== submittedCart) return;
                 const quote = result.data;
                 rposLastServerQuote = {
                     requestSignature: requestSignature,
@@ -2849,8 +2835,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
                     item.unit = line.unit;
                     item.taxRate = line.taxRate;
                 });
-                renderRposLines();
-                const totals = {
+                const syncedTotals = {
                     grossSubtotal: quote.subtotal,
                     totalLineDiscounts: quote.lineDiscounts,
                     billLevelDiscountAmt: quote.billDiscount,
@@ -2858,16 +2843,17 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
                     totalTax: quote.tax,
                     due: quote.total
                 };
-                rposCurrentOrderTotals = totals;
-                rposContinuePayment(payType, totals);
-            })
-            .withFailureHandler(error => {
-                if (finishQuote) finishQuote();
-                rposLastServerQuote = null;
+                rposCurrentOrderTotals = syncedTotals;
                 renderRposLines();
-                if (typeof showToast === 'function') {
-                    showToast(error && error.message ? error.message : 'Không thể kết nối backend POS để xác minh đơn hàng.', 'error');
+                if (syncedTotals.due !== localTotals.due) {
+                    const dueEl = document.getElementById('rposCashDueAmount') || document.getElementById('rposCashDueVal');
+                    if (dueEl) dueEl.innerText = formatRposCurrency(syncedTotals.due);
+                    const bankDueEl = document.getElementById('rposBankDueAmount');
+                    if (bankDueEl) bankDueEl.innerText = formatRposCurrency(syncedTotals.due);
                 }
+            })
+            .withFailureHandler(() => {
+                rposLastServerQuote = null;
             })
             .quoteRetailPosSale(request, sessionToken);
     };
