@@ -237,7 +237,7 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   const viewAuthHtml = fs.readFileSync(path.join(__dirname, '..', 'view_auth.html'), 'utf8');
   const layoutMobileHtml = fs.readFileSync(path.join(__dirname, '..', 'layout_mobile.html'), 'utf8');
   for (const loginMarkup of [viewAuthHtml, layoutMobileHtml]) {
-    assert.ok(loginMarkup.includes('Start your journey here'));
+    assert.ok(loginMarkup.includes('Đăng nhập hệ thống'));
     assert.ok(loginMarkup.includes('js-app-brand-logo'));
     assert.ok(loginMarkup.includes('js-app-brand-name'));
     assert.ok(loginMarkup.includes('Annam Gourmet Distribution System'));

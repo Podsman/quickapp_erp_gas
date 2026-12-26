@@ -1110,6 +1110,31 @@ test('delivery save deduplicates by idempotencyKey within the same warehouse but
     assert.equal(deliveryLog.getLastRow(), 3);
 });
 
+test('delivery note saves and reopens every manual line, including a zero-value line', () => {
+    const harness = createHarness();
+    const { context, spreadsheet } = harness;
+    configureDeliveryHarness(harness);
+    spreadsheet.addUser('ghn-user', 'warehouse', 'GHN', 'active', 'GHN');
+    const token = session(context, 'ghn-user');
+    const items = [
+        { code: '-', name: 'Hamper', unit: 'Lô', qty: 22, price: 0, total: 0 },
+        { code: '-', name: 'Delivery box', unit: 'Lô', qty: 2, price: 60000, total: 120000 }
+    ];
+    const saved = context.saveDeliveryNote(token, {
+        ...deliveryPayload('GHN'),
+        mode: 'manual',
+        manDesc: items[0].name,
+        manQty: String(items[0].qty),
+        manAmount: '120000',
+        items
+    });
+    assert.equal(saved.success, true, saved.message);
+    const reopened = context.getDeliveryNoteDetail(saved.newId, token);
+    assert.equal(reopened.success, true, reopened.message);
+    assert.equal(reopened.data.mode, 'manual');
+    assert.equal(JSON.stringify(reopened.data.items), JSON.stringify(items));
+});
+
 test('delivery notes support metadata persistence, update, delete, and Festive ALL listing with authorization', () => {
     const harness = createHarness();
     const { context, spreadsheet } = harness;
@@ -1217,4 +1242,47 @@ test('delivery notes support metadata persistence, update, delete, and Festive A
     assert.equal(delRegular.success, true);
     assert.equal(delRegular.deletedId, created.newId);
     assert.equal(deliveryLog.getLastRow(), rowsBeforeDelete - 1);
+});
+
+test('deleteFestiveMovementVouchers inserts a blank row before deleting all non-frozen rows', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    setup(context);
+
+    const draft = saveDraft(context, 'manager-a', voucherPayload({
+        action: 'MOVEMENT_JOURNAL',
+        voucherNumber: 'MJTFO-SITE-1_FESTIVE-000001',
+        warehouse: 'SITE-1_FESTIVE',
+        sourceWarehouse: 'SITE-1_FESTIVE'
+    })).data;
+
+    // Simulate Google Sheets strict non-frozen row constraint on every voucher sheet
+    ['WarehouseVouchers', 'WarehouseVoucherLines', 'WarehouseVoucherOperations', 'WarehouseVoucherAudit', 'FestiveWarehouseLog'].forEach(name => {
+        const sheet = spreadsheet.getSheetByName(name);
+        if (!sheet) return;
+        sheet._frozenRows = 1;
+        sheet._maxRows = sheet.values.length;
+        sheet.getFrozenRows = () => sheet._frozenRows;
+        sheet.getMaxRows = () => sheet._maxRows;
+        sheet.insertRowsAfter = (afterPos, howMany) => {
+            sheet._maxRows += howMany;
+        };
+        sheet.deleteRows = (start, count) => {
+            if (sheet._maxRows - count <= sheet._frozenRows) {
+                throw new Error('Rất tiếc, không thể xóa tất cả các hàng không được cố định.');
+            }
+            sheet.values.splice(start - 1, count);
+            sheet._maxRows -= count;
+        };
+    });
+
+    const result = context.deleteFestiveMovementVouchers(session(context, 'manager-a'), [
+        { id: draft.id, version: draft.version }
+    ]);
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(result.count, 1);
+    assert.equal(spreadsheet.getSheetByName('WarehouseVouchers').getLastRow(), 1);
+    assert.ok(spreadsheet.getSheetByName('WarehouseVouchers').getMaxRows() >= 2);
 });

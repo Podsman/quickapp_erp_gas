@@ -41,6 +41,7 @@ const {
   enforceFreshInstallResetIfNeeded,
   formatHardwareWebId
 } = require('./trial-guard.cjs');
+const { createDesktopAutoUpdater } = require('./auto-updater.cjs');
 
 const execFileAsync = promisify(execFile);
 const ACTIVATION_CACHE_VERSION = 1;
@@ -113,6 +114,7 @@ protocol.registerSchemesAsPrivileged([{
 }]);
 
 let mainWindow;
+let desktopAutoUpdater = null;
 let cachedDeviceFingerprint;
 let bundledConfig;
 let cloudConfig;
@@ -618,6 +620,17 @@ function registerBridgeHandlers() {
       priceRegions: sanitizePriceRegions(cfg.priceRegions || (cfg.companyProfile && cfg.companyProfile.priceRegions)),
       companyProfile: cfg.companyProfile || {}
     };
+  });
+
+  ipcMain.handle('quickapp:get-app-version', event => {
+    assertTrustedSender(event);
+    return app.getVersion();
+  });
+
+  ipcMain.handle('quickapp:check-for-updates', async event => {
+    assertTrustedSender(event);
+    if (!desktopAutoUpdater) return { ok: false, reason: 'not-initialized' };
+    return desktopAutoUpdater.checkForUpdates({ manual: true });
   });
 
   ipcMain.handle('quickapp:get-device-fingerprint', async event => {
@@ -1127,6 +1140,14 @@ function installMenu() {
             if (mainWindow && !mainWindow.isDestroyed()) mainWindow.reload();
           }
         },
+        {
+          label: 'Kiểm tra cập nhật...',
+          click: () => {
+            if (desktopAutoUpdater) {
+              desktopAutoUpdater.checkForUpdates({ manual: true }).catch(() => {});
+            }
+          }
+        },
         { type: 'separator' },
         { role: 'quit', label: 'Thoát' }
       ]
@@ -1231,8 +1252,15 @@ app.whenReady().then(async () => {
     }
     installMenu();
     registerBridgeHandlers();
+    desktopAutoUpdater = createDesktopAutoUpdater({
+      app,
+      dialog,
+      getMainWindow: () => mainWindow,
+      productName: APP_PRODUCT_NAME
+    });
     const startUrl = await resolveStartUrl();
     createWindow(startUrl);
+    desktopAutoUpdater.start();
   } catch (error) {
     dialog.showErrorBox(`${APP_PRODUCT_NAME} — Lỗi khởi tạo`, error.message || String(error));
     app.quit();
@@ -1247,6 +1275,9 @@ app.on('activate', async () => {
 });
 
 app.on('before-quit', () => {
+  if (desktopAutoUpdater) {
+    desktopAutoUpdater.stop();
+  }
   if (supabaseManager) {
     supabaseManager.stopEmbeddedServer().catch(() => {});
   }

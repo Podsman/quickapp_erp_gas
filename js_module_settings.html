@@ -1454,7 +1454,6 @@
             if (typeof openDeliveryModal === 'function') openDeliveryModal(deliveryListFestiveMode ? warehouseFilter : undefined);
             return;
         }
-        modal.style.zIndex = '100250';
         modal.style.display = 'flex';
 
         const searchEl = document.getElementById('dnListSearchInput');
@@ -2117,6 +2116,64 @@
     window.onDeliveryWarehouseChange = onDeliveryWarehouseChange;
 
     // 1. Open Delivery Modal
+    function dnManualRows() {
+        return Array.from(document.querySelectorAll?.('#dnManualGroup [data-dn-row]') || []);
+    }
+
+    function fillDnManualRow(row, item = {}) {
+        row.querySelector('[data-dn-field="Desc"]').value = item.name || '';
+        row.querySelector('[data-dn-field="Qty"]').value = item.qty || 1;
+        row.querySelector('[data-dn-field="Amount"]').value = formatMoneyFieldVal_(item.total ?? item.price ?? 0);
+    }
+
+    function appendDnManualRow(item) {
+        const first = document.querySelector('#dnManualGroup [data-dn-row]');
+        const row = first.cloneNode(true);
+        row.querySelectorAll('input').forEach(input => input.removeAttribute('id'));
+        fillDnManualRow(row, item);
+        first.parentElement.appendChild(row);
+        return row;
+    }
+
+    function resetDnManualRows(record) {
+        const [first, ...others] = dnManualRows();
+        if (!first) return;
+        others.forEach(row => row.remove());
+        const items = record?.mode === 'manual' && Array.isArray(record.items) ? record.items : [];
+        fillDnManualRow(first, items[0] || {
+            name: record?.manDesc, qty: record?.manQty, total: record?.manAmount
+        });
+        items.slice(1).forEach(appendDnManualRow);
+        first.parentElement.scrollTop = 0;
+    }
+
+    function removeDnManualRow(button) {
+        const row = button.closest('[data-dn-row]');
+        const [first, second] = dnManualRows();
+        if (row !== first) row.remove();
+        else if (!second) fillDnManualRow(first);
+        else {
+            second.querySelectorAll('input').forEach(input => {
+                input.id = 'dnMan' + input.dataset.dnField;
+            });
+            first.remove();
+        }
+        updateDnTotals();
+    }
+
+    function collectDnManualItems() {
+        const items = dnManualRows().map(row => {
+            const name = row.querySelector('[data-dn-field="Desc"]').value.trim();
+            const qty = Math.max(1, Number(row.querySelector('[data-dn-field="Qty"]').value) || 1);
+            const total = parseCurrency(row.querySelector('[data-dn-field="Amount"]').value);
+            return { code: '-', name, qty, unit: 'Lô', price: total / qty, total };
+        });
+        const filled = items.filter(item => item.name || item.total || item.qty !== 1);
+        return (filled.length ? filled : items.slice(0, 1)).map(item => ({
+            ...item, name: item.name || 'Hàng hóa giao vận'
+        }));
+    }
+
     function openDeliveryModal(festiveWarehouseCode, options) {
         const contractSummary = document.getElementById('dnContractSummary');
         if (contractSummary) contractSummary.hidden = true;
@@ -2182,11 +2239,7 @@
             const srcMode = editRecord.mode === 'manual' ? 'manual' : 'cart';
             const srcRadio = document.querySelector(`input[name="dnSource"][value="${srcMode}"]`);
             if (srcRadio) srcRadio.checked = true;
-            const manDescEl = document.getElementById('dnManDesc');
-            if (manDescEl) manDescEl.value = editRecord.manDesc || '';
-            const manQtyEl = document.getElementById('dnManQty');
-            if (manQtyEl) manQtyEl.value = editRecord.manQty || '1';
-            document.getElementById('dnManAmount').value = formatMoneyFieldVal_(editRecord.manAmount || 0);
+            resetDnManualRows(editRecord);
             toggleDnMode();
 
             dnItems = Array.isArray(editRecord.items) && editRecord.items.length > 0
@@ -2204,7 +2257,7 @@
                     };
                 })
                 : [];
-            if (!dnItems.length) addDnRow();
+            if (!dnItems.length && srcMode === 'cart') addDnRow();
 
             const idElement = document.getElementById('dnNextId');
             if (idElement) idElement.innerText = editingDeliveryNoteId;
@@ -2224,11 +2277,7 @@
             document.getElementById('dnShipping').value = "0";
             document.getElementById('dnDeposit').value = "0";
             document.getElementById('dnDiscountPercent').value = "0";
-            document.getElementById('dnManAmount').value = "0";
-            const manDescEl = document.getElementById('dnManDesc');
-            if (manDescEl) manDescEl.value = '';
-            const manQtyEl = document.getElementById('dnManQty');
-            if (manQtyEl) manQtyEl.value = '1';
+            resetDnManualRows();
             const bankRefEl = document.getElementById('dnBankRef');
             if (bankRefEl) bankRefEl.value = '';
             const poRefEl = document.getElementById('dnPoRef');
@@ -2360,7 +2409,7 @@
         if (mode === 'cart') {
             amount = dnItems.reduce((sum, item) => sum + item.total, 0);
         } else {
-            amount = parseCurrency(document.getElementById('dnManAmount').value);
+            amount = collectDnManualItems().reduce((sum, item) => sum + item.total, 0);
         }
 
         const shipping = parseCurrency(document.getElementById('dnShipping').value);
@@ -2594,7 +2643,15 @@
             tbody.appendChild(tr);
         });
     }
-    function addDnRow() { dnItems.push({ code: "", name: "", unit: "Pcs", qty: 1, price: 0, total: 0 }); renderDnTable(); updateDnTotals(); }
+    function addDnRow() {
+        if (document.querySelector('input[name="dnSource"]:checked')?.value === 'manual') {
+            appendDnManualRow().querySelector('input').focus();
+            return;
+        }
+        dnItems.push({ code: "", name: "", unit: "Pcs", qty: 1, price: 0, total: 0 });
+        renderDnTable();
+        updateDnTotals();
+    }
     function removeDnRow(i) { dnItems.splice(i, 1); renderDnTable(); updateDnTotals(); }
     function updateDnItem(i, f, v) {
         if (f === 'code') { return onDnItemCodeChange(i, v); }
@@ -3013,20 +3070,7 @@
         const discountAmt = Math.round(amount * (discPercent / 100));
 
         // Prepare Items for JSON storage
-        let finalItems = [];
-        if (mode === 'cart') {
-            finalItems = dnItems;
-        } else {
-            // Manual mode -> Create single item object
-            finalItems = [{
-                code: "-",
-                name: document.getElementById('dnManDesc')?.value || "Hàng hóa giao vận",
-                qty: document.getElementById('dnManQty')?.value || 1,
-                unit: "Lô",
-                price: document.getElementById('dnManAmount')?.value || 0,
-                total: parseCurrency(document.getElementById('dnManAmount')?.value || '0')
-            }];
-        }
+        const finalItems = mode === 'cart' ? dnItems : collectDnManualItems();
 
         return {
             id: document.getElementById('dnNextId')?.innerText || '',
@@ -3054,9 +3098,9 @@
             bankRef: document.getElementById('dnBankRef')?.value || '',
             poRef: document.getElementById('dnPoRef')?.value || '',
             mode: mode,
-            manDesc: document.getElementById('dnManDesc')?.value || '',
-            manQty: document.getElementById('dnManQty')?.value || '1',
-            manAmount: document.getElementById('dnManAmount')?.value || '0',
+            manDesc: mode === 'manual' ? finalItems[0]?.name || '' : '',
+            manQty: mode === 'manual' ? String(finalItems[0]?.qty || 1) : '1',
+            manAmount: mode === 'manual' ? String(amount) : '0',
             idempotencyKey: deliveryIdempotencyKey,
             items: finalItems
         };

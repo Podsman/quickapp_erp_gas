@@ -273,10 +273,21 @@ const i18n = {
     this.defaultTranslations[lang] = JSON.parse(JSON.stringify(normalized));
     try {
       if (typeof sessionStorage !== 'undefined' && Object.keys(normalized).length > 0) {
-        sessionStorage.setItem(`quickapp_i18n_dict_${lang}`, JSON.stringify(normalized));
+        sessionStorage.setItem(`quickapp_i18n_dict_${lang}`, JSON.stringify({
+          buildSig: this._getBuildSig(),
+          dictionary: normalized
+        }));
       }
     } catch (e) { /* ignore storage quota errors */ }
     this._writeDictToIdb(lang, normalized);
+  },
+
+  _readSessionDictionary(lang) {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(`quickapp_i18n_dict_${lang}`));
+      if (cached?.buildSig === this._getBuildSig()) return cached.dictionary;
+    } catch (e) { /* ignore storage errors */ }
+    return null;
   },
 
   /**
@@ -298,12 +309,7 @@ const i18n = {
       }
 
       // Ưu tiên 2: Đọc từ sessionStorage nếu đã lazy-load trước đó trong phiên
-      if (!data && typeof sessionStorage !== 'undefined') {
-        try {
-          const cached = sessionStorage.getItem(`quickapp_i18n_dict_${lang}`);
-          if (cached) data = JSON.parse(cached);
-        } catch (e) { /* ignore cache errors */ }
-      }
+      if (!data) data = this._readSessionDictionary(lang);
 
       this.translations[lang] = data || {};
       this.defaultTranslations[lang] = JSON.parse(JSON.stringify(data || {}));
@@ -335,12 +341,7 @@ const i18n = {
         }
       }
 
-      if (!data && typeof sessionStorage !== 'undefined') {
-        try {
-          const cached = sessionStorage.getItem(`quickapp_i18n_dict_${lang}`);
-          if (cached) data = JSON.parse(cached);
-        } catch (e) { /* ignore cache errors */ }
-      }
+      if (!data) data = this._readSessionDictionary(lang);
 
       if (!data && typeof window !== 'undefined' && window.indexedDB) {
         data = await this._readDictFromIdb(lang);

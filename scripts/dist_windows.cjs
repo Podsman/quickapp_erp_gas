@@ -76,10 +76,18 @@ async function verifyUnpackedRuntime(effectiveOutputDir) {
 async function run() {
   const useDir = process.argv.includes('--dir');
   const outArg = process.argv.find(arg => arg.startsWith('--out='));
+  const publishArg = process.argv.find(arg => arg.startsWith('--publish='));
+  const publishPolicy = publishArg ? publishArg.slice('--publish='.length) : 'never';
   const outputDir = outArg ? outArg.slice('--out='.length) : undefined;
   const effectiveOutputDir = outputDir
     ? path.resolve(projectDir, outputDir)
     : path.join(projectDir, 'release');
+
+  if (publishPolicy !== 'never' && !process.env.GH_TOKEN) {
+    throw new Error(
+      'Thiếu biến môi trường GH_TOKEN để đăng bản phát hành lên GitHub Releases. Hãy chạy: $env:GH_TOKEN="ghp_..." rồi chạy lại npm run release:windows.'
+    );
+  }
 
   await assertUnpackedNotLocked(effectiveOutputDir);
 
@@ -93,6 +101,7 @@ async function run() {
   try {
     await build({
       projectDir,
+      publish: publishPolicy,
       targets: Platform.WINDOWS.createTarget(useDir ? 'dir' : 'nsis'),
       ...(outputDir ? { config: { directories: { output: outputDir } } } : {})
     });

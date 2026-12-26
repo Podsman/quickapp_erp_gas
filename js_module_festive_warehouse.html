@@ -170,6 +170,13 @@
                 if (stores.some(function (store) { return store.festiveWarehouse === selected; })) select.value = selected;
                 else if (stores.length === 1) select.value = stores[0].festiveWarehouse;
             }
+            if (typeof syncFestiveMJWarehouseOptions === 'function') {
+                const mjModalEl = document.getElementById('festiveMJFormModal');
+                const isMjVisible = !!(mjModalEl && !mjModalEl.classList.contains('hidden') && mjModalEl.style.display !== 'none');
+                if (isMjVisible) {
+                    syncFestiveMJWarehouseOptions(select && select.value !== 'ALL' ? select.value : '', !!journal.edit);
+                }
+            }
             const values = {
                 festiveKpiTotal: summary.totalVouchers,
                 festiveKpiImports: summary.imports,
@@ -774,7 +781,8 @@
 
         function generateFestiveMJVoucherNumber(reasonCode, reasonLabel, warehouseCode) {
             const prefix = getFestiveMJPrefix(reasonCode, reasonLabel);
-            const cleanWh = String(warehouseCode || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase() || 'KHO';
+            const rawCleanWh = String(warehouseCode || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase();
+            const cleanWh = (rawCleanWh ? rawCleanWh.slice(0, 32) : '') || 'KHO';
             const nextSeq = getNextFestiveMJSequence(prefix, cleanWh);
             const seqStr = String(nextSeq).padStart(6, '0');
             return `${prefix}-${cleanWh}-${seqStr}`;
@@ -1700,6 +1708,82 @@
             }
         };
 
+        function generateFestiveSafeUuid() {
+            if (typeof window !== 'undefined' && window.crypto && typeof window.crypto.randomUUID === 'function') {
+                return window.crypto.randomUUID();
+            }
+            const hex = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1);
+            return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`;
+        }
+
+        function getFestiveAvailableStores() {
+            if (typeof dashboardData !== 'undefined' && dashboardData && Array.isArray(dashboardData.stores) && dashboardData.stores.length) {
+                return dashboardData.stores;
+            }
+            const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
+            if (branchFilter && branchFilter.options && branchFilter.options.length) {
+                const fallback = [];
+                for (let i = 0; i < branchFilter.options.length; i++) {
+                    const opt = branchFilter.options[i];
+                    const val = String(opt && opt.value || '').trim();
+                    if (!val || val === 'ALL') continue;
+                    fallback.push({
+                        festiveWarehouse: val,
+                        name: String(opt.textContent || val).split('—')[0].trim() || val
+                    });
+                }
+                if (fallback.length) return fallback;
+            }
+            return [];
+        }
+
+        function syncFestiveMJWarehouseOptions(preferredBranch, isEditing) {
+            const whSelect = document.getElementById('festiveMJWarehouseSelect');
+            const stores = getFestiveAvailableStores();
+            if (!whSelect) return preferredBranch || (stores.length ? stores[0].festiveWarehouse : '');
+            const prevValue = String(whSelect.value || '').trim();
+            whSelect.disabled = !!isEditing;
+            if (!stores.length) {
+                if (isEditing && preferredBranch) {
+                    whSelect.innerHTML = `<option value="${escapeFestiveHtml(preferredBranch)}">${escapeFestiveHtml(preferredBranch)}</option>`;
+                    whSelect.value = preferredBranch;
+                    return preferredBranch;
+                }
+                whSelect.innerHTML = `<option value="">${escapeFestiveHtml(festiveT('fest_js_mj_loading_wh', 'Đang tải danh sách kho Festive...'))}</option>`;
+                whSelect.value = '';
+                return '';
+            }
+            whSelect.innerHTML = stores.map(function (store) {
+                return `<option value="${escapeFestiveHtml(store.festiveWarehouse)}">${escapeFestiveHtml(store.name)} — ${escapeFestiveHtml(store.festiveWarehouse)}</option>`;
+            }).join('');
+            const targetBranch = (prevValue && stores.some(s => s.festiveWarehouse === prevValue))
+                ? prevValue
+                : ((preferredBranch && stores.some(s => s.festiveWarehouse === preferredBranch))
+                    ? preferredBranch
+                    : stores[0].festiveWarehouse);
+            whSelect.value = targetBranch;
+
+            const numInput = document.getElementById('festiveMJVoucherNumber');
+            if (!isEditing && targetBranch && targetBranch !== prevValue) {
+                if (numInput && (!numInput.value || /-KHO-\d+$/i.test(numInput.value))) {
+                    try {
+                        numInput.value = generateFestiveMJVoucherNumber(
+                            festiveMJCurrentReason.code,
+                            festiveMJCurrentReason.label,
+                            targetBranch
+                        );
+                    } catch (seqErr) {
+                        console.warn('Cảnh báo khi cập nhật số chứng từ MJ:', seqErr);
+                    }
+                }
+                loadFestiveMJStockForWarehouse(targetBranch, function () {
+                    if (!festiveMJItems.length) window.addFestiveMJItemRow();
+                    else renderFestiveMJItemsTable();
+                });
+            }
+            return targetBranch;
+        }
+
         window.openFestiveMovementJournalForm = function (reasonCode, reasonLabel, defaultSign, editing) {
             journal.edit = editing || null;
             try {
@@ -1735,30 +1819,45 @@
 
                 // Populate authorized Festive warehouses
                 const whSelect = document.getElementById('festiveMJWarehouseSelect');
-                const stores = (typeof dashboardData !== 'undefined' && dashboardData && Array.isArray(dashboardData.stores)) ? dashboardData.stores : [];
+                const stores = getFestiveAvailableStores();
                 const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
                 const currentSelectedBranch = editing ? editing.sourceWarehouse :
                     (journal.open && mjEl('mjStore').value || (branchFilter && branchFilter.value !== 'ALL' ? branchFilter.value : ''));
-                if (whSelect) whSelect.disabled = !!editing;
+                const selectedWh = syncFestiveMJWarehouseOptions(currentSelectedBranch, !!editing);
 
-                if (whSelect) {
-                    whSelect.innerHTML = stores.map(function (store) {
-                        return `<option value="${escapeFestiveHtml(store.festiveWarehouse)}">${escapeFestiveHtml(store.name)} — ${escapeFestiveHtml(store.festiveWarehouse)}</option>`;
-                    }).join('');
-                    if (currentSelectedBranch && stores.some(s => s.festiveWarehouse === currentSelectedBranch)) {
-                        whSelect.value = currentSelectedBranch;
-                    } else if (stores.length) {
-                        whSelect.value = stores[0].festiveWarehouse;
+                if (!stores.length) {
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (token && typeof google !== 'undefined' && google.script && google.script.run &&
+                        typeof google.script.run.getFestiveWarehouseStores === 'function') {
+                        google.script.run
+                            .withSuccessHandler(function (access) {
+                                if (access && access.success && Array.isArray(access.stores) && access.stores.length) {
+                                    if (!dashboardData || typeof dashboardData !== 'object') {
+                                        dashboardData = { stores: [], vouchers: [], summary: {} };
+                                    }
+                                    dashboardData.stores = access.stores;
+                                    window.dashboardData = dashboardData;
+                                    syncFestiveMJWarehouseOptions(currentSelectedBranch, !!editing);
+                                } else if (whSelect && !whSelect.value) {
+                                    whSelect.innerHTML = `<option value="">${escapeFestiveHtml(festiveT('fest_js_mj_no_wh', 'Không tìm thấy kho Festive được cấp quyền'))}</option>`;
+                                }
+                            })
+                            .withFailureHandler(function () {
+                                if (whSelect && !whSelect.value) {
+                                    whSelect.innerHTML = `<option value="">${escapeFestiveHtml(festiveT('fest_js_mj_no_wh', 'Không tải được danh sách kho Festive'))}</option>`;
+                                }
+                            })
+                            .getFestiveWarehouseStores(token);
                     }
                 }
-
-                const selectedWh = whSelect ? whSelect.value : (currentSelectedBranch || (stores.length ? stores[0].festiveWarehouse : ''));
 
                 // Reason badge & input
                 const badge = document.getElementById('festiveMJReasonBadge');
                 if (badge) badge.textContent = festiveMJCurrentReason.label;
                 const reasonInput = document.getElementById('festiveMJReason');
                 if (reasonInput) reasonInput.value = festiveMJCurrentReason.label;
+
+                const resolvedWh = (whSelect && whSelect.value) || selectedWh;
 
                 // Tự sinh số chứng từ MJ chuẩn ERP: {PREFIX}-{MÃ_KHO}-{000001}
                 const numInput = document.getElementById('festiveMJVoucherNumber');
@@ -1767,7 +1866,7 @@
                         numInput.value = generateFestiveMJVoucherNumber(
                             festiveMJCurrentReason.code,
                             festiveMJCurrentReason.label,
-                            selectedWh
+                            resolvedWh
                         );
                     } catch (seqErr) {
                         console.warn('Cảnh báo khi tạo số chứng từ MJ:', seqErr);
@@ -2554,22 +2653,56 @@
             if (isDraft && btnDraft) btnDraft.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${escapeFestiveHtml(festiveT('fest_js_mj_saving_draft', 'Đang lưu nháp...'))}`;
             if (!isDraft && btnPost) btnPost.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${escapeFestiveHtml(festiveT('fest_js_mj_posting', 'Đang ghi sổ kho...'))}`;
 
+            const saveScope = 'mj_save:' + vNum;
+            const duplicateRetryCount = Number(saveOptions && saveOptions.duplicateRetryCount || 0);
             const saveRequest = {
                 ...(journal.edit ? { id: journal.edit.id, expectedVersion: journal.edit.version } : {}),
                 voucher: payload,
                 idempotencyKey: (typeof warehouseOperationKey === 'function')
-                    ? warehouseOperationKey('mj_save:' + vNum, { voucher: payload, version: journal.edit && journal.edit.version })
-                    : window.crypto.randomUUID()
+                    ? warehouseOperationKey(saveScope, { voucher: payload, version: journal.edit && journal.edit.version })
+                    : generateFestiveSafeUuid()
             };
 
             google.script.run
                 .withSuccessHandler(function (saveRes) {
                     if (!saveRes || !saveRes.success || !saveRes.data) {
+                        if (typeof clearWarehouseOperationKey === 'function' && (!saveRes || saveRes.code !== 'RECOVERY_REQUIRED')) {
+                            clearWarehouseOperationKey(saveScope);
+                        }
+                        if (saveRes && saveRes.code === 'DUPLICATE_VOUCHER' && !journal.edit && duplicateRetryCount < 3) {
+                            try {
+                                const match = vNum.match(new RegExp('^([A-Z0-9]+)[-_]([A-Z0-9_-]+)[-_]([0-9]+)$', 'i'));
+                                if (match && typeof localStorage !== 'undefined') {
+                                    const p = match[1].toUpperCase();
+                                    const w = match[2].toUpperCase();
+                                    const s = parseInt(match[3], 10);
+                                    if (!isNaN(s)) {
+                                        const key = `festive_mj_seq_${p}_${w}`;
+                                        const cur = parseInt(localStorage.getItem(key) || '0', 10);
+                                        if (s >= cur) localStorage.setItem(key, String(s));
+                                    }
+                                }
+                            } catch (e) { }
+                            const numInput = document.getElementById('festiveMJVoucherNumber');
+                            const nextNum = generateFestiveMJVoucherNumber(
+                                festiveMJCurrentReason.code,
+                                festiveMJCurrentReason.label,
+                                warehouse
+                            );
+                            if (numInput && nextNum && nextNum !== vNum) {
+                                numInput.value = nextNum;
+                                if (btnDraft) { btnDraft.disabled = false; btnDraft.innerHTML = oldDraftText; }
+                                if (btnPost) { btnPost.disabled = false; btnPost.innerHTML = oldPostText; }
+                                window.saveFestiveMovementJournal(isDraft, Object.assign({}, saveOptions || {}, { duplicateRetryCount: duplicateRetryCount + 1 }));
+                                return;
+                            }
+                        }
                         if (btnDraft) { btnDraft.disabled = false; btnDraft.innerHTML = oldDraftText; }
                         if (btnPost) { btnPost.disabled = false; btnPost.innerHTML = oldPostText; }
                         if (typeof showToast === 'function') showToast((saveRes && saveRes.message) || festiveT('fest_js_mj_save_err', 'Không lưu được Movement Journal.'), 'error');
                         return;
                     }
+                    if (typeof clearWarehouseOperationKey === 'function') clearWarehouseOperationKey(saveScope);
 
                     // Ghi nhớ sequence đã sử dụng vào localStorage để các phiếu sau tự động tăng liên tục
                     try {
@@ -2596,13 +2729,15 @@
                     }
 
                     journal.edit = saveRes.data;
+                    const postScope = 'mj_post:' + saveRes.data.id;
                     const postRequest = {
                         voucherId: saveRes.data.id,
                         expectedVersion: saveRes.data.version,
                         action: 'POST',
+                        ...(allowReservedOverride ? { allowReservedOverride: true } : {}),
                         idempotencyKey: typeof warehouseOperationKey === 'function'
-                            ? warehouseOperationKey('mj_post:' + saveRes.data.id, { version: saveRes.data.version })
-                            : window.crypto.randomUUID()
+                            ? warehouseOperationKey(postScope, { version: saveRes.data.version, allowReservedOverride: allowReservedOverride })
+                            : generateFestiveSafeUuid()
                     };
 
                     google.script.run
@@ -2610,9 +2745,13 @@
                             if (btnDraft) { btnDraft.disabled = false; btnDraft.innerHTML = oldDraftText; }
                             if (btnPost) { btnPost.disabled = false; btnPost.innerHTML = oldPostText; }
                             if (!transRes || !transRes.success) {
+                                if (typeof clearWarehouseOperationKey === 'function' && (!transRes || transRes.code !== 'RECOVERY_REQUIRED')) {
+                                    clearWarehouseOperationKey(postScope);
+                                }
                                 if (typeof showToast === 'function') showToast((transRes && transRes.message) || festiveT('fest_js_mj_post_err', 'Không hoàn tất ghi sổ Movement Journal.'), 'error');
                                 return;
                             }
+                            if (typeof clearWarehouseOperationKey === 'function') clearWarehouseOperationKey(postScope);
                             if (typeof showToast === 'function') showToast(festiveT('fest_js_mj_posted_stock_ok', '✅ Đã ghi sổ Movement Journal [{num}] thành công! Tồn kho đã được cập nhật.', { num: vNum }), 'success');
                             window.closeFestiveMJFormModal();
                             window.refreshFestiveWarehouseDashboard();

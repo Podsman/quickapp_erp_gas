@@ -501,8 +501,13 @@ test('dashboard original layout restored and AI Assistant high stacking context'
 
     // Test account 1 customization
     sandbox.currentUser = 'store_hanoi_center';
-    let hanoiWidgets = sandbox.getAccountDashboardWidgets();
-    assert.ok(hanoiWidgets.length > 0);
+    const primaryWidgets = ['lounge_hero', 'festive_warehouse', 'fefo_expiry'];
+    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), primaryWidgets);
+    sandbox.isWidgetAllowedForIndustry = id => id !== 'festive_warehouse';
+    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), ['lounge_hero', 'fefo_expiry']);
+    sandbox.isWidgetAllowedForIndustry = id => !primaryWidgets.includes(id);
+    assert.ok(sandbox.getAccountDashboardWidgets().includes('notifications'));
+    delete sandbox.isWidgetAllowedForIndustry;
     sandbox.saveAccountDashboardWidgets(['notifications', 'today_tasks', 'fefo_expiry']);
 
     // Test account 2 customization
@@ -522,6 +527,11 @@ test('dashboard original layout restored and AI Assistant high stacking context'
     assert.ok(sandbox.getAccountDashboardWidgets().includes('minmax_po'));
     sandbox.hubRemoveWidget('quick_pos');
     assert.ok(!sandbox.getAccountDashboardWidgets().includes('quick_pos'));
+    sandbox.applyWidgetPreset('default');
+    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), primaryWidgets);
+    sandbox.saveAccountDashboardWidgets(['minmax_po']);
+    sandbox.resetAccountDashboardWidgets();
+    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), primaryWidgets);
 
     // Test new ERP report widgets are registered
     assert.ok(widgetIds.includes('report_revenue_mini'), 'Revenue mini widget must be registered');

@@ -272,7 +272,7 @@ function warehouseVoucherMigrateFestiveLedger_() {
     });
 
     sourceFestiveRows.sort(function(a, b) { return b.rowNumber - a.rowNumber; });
-    sourceFestiveRows.forEach(function(entry) { source.deleteRow(entry.rowNumber); });
+    sourceFestiveRows.forEach(function(entry) { warehouseSafeDeleteRows_(source, entry.rowNumber, 1); });
     return sourceFestiveRows.length;
   } finally {
     if (acquired) lock.releaseLock();
@@ -1671,13 +1671,16 @@ function warehouseVoucherTransition(token, request) {
     var voucherId = String(request && request.voucherId || '');
     var action = String(request && request.action || '').trim().toUpperCase();
     var reason = String(request && request.reason || '').trim();
+    var allowReservedOverride = !!(request && request.allowReservedOverride);
     if (!voucherId || !['POST', 'SUBMIT', 'APPROVE', 'RETURN', 'CANCEL', 'CONFIRM', 'SHIP', 'RECEIVE'].includes(action)) {
       throw new Error('VALIDATION: Thao tác hoặc mã chứng từ không hợp lệ.');
     }
     if (action === 'RETURN' && !reason) throw new Error('VALIDATION: Cần nhập lý do trả lại phiếu.');
-    var requestHash = purchaseHash_(JSON.stringify({
+    var hashPayload = {
       voucherId: voucherId, action: action, expectedVersion: request.expectedVersion, reason: reason
-    }));
+    };
+    if (allowReservedOverride) hashPayload.allowReservedOverride = true;
+    var requestHash = purchaseHash_(JSON.stringify(hashPayload));
     sheets = warehouseVoucherRequiredSheets_();
     lock.waitLock(10000);
     acquired = true;
@@ -1843,7 +1846,7 @@ function warehouseVoucherTransition(token, request) {
     }
     operation.record.VoucherId = record.Id;
     mutationStarted = true;
-    return warehouseVoucherPost_(sheets, actor, record, operation.record, action);
+    return warehouseVoucherPost_(sheets, actor, record, operation.record, action, allowReservedOverride);
   } catch (error) {
     if (operation && !operation.duplicate && sheets) {
       try {
@@ -1956,7 +1959,8 @@ function warehouseVoucherValidateTransferStock_(record, lines) {
   });
 }
 
-function warehouseVoucherValidateFestiveReservation_(actor, record, lines) {
+function warehouseVoucherValidateFestiveReservation_(actor, record, lines, allowReservedOverride) {
+  if (allowReservedOverride) return;
   var type = String(record && record.Type || '').trim().toUpperCase();
   if (!['MOVEMENT_JOURNAL', 'ADJUSTMENT', 'STOCKTAKE'].includes(type)) return;
   var sourceBranch = String(record && record.SourceBranch || '').trim().toUpperCase();
@@ -2041,12 +2045,12 @@ function warehouseVoucherValidateFestiveReservation_(actor, record, lines) {
   });
 }
 
-function warehouseVoucherPost_(sheets, actor, record, operation, action) {
+function warehouseVoucherPost_(sheets, actor, record, operation, action, allowReservedOverride) {
   var fromStatus = String(record.Status);
   var now = new Date();
   var lines = warehouseVoucherLineRecords_(sheets, record.Id);
   warehouseVoucherValidateTransferStock_(record, lines);
-  warehouseVoucherValidateFestiveReservation_(actor, record, lines);
+  warehouseVoucherValidateFestiveReservation_(actor, record, lines, allowReservedOverride);
   var fefoAllocations = warehouseVoucherFefoAllocations_(record, lines);
   var posting = warehouseVoucherBuildLedgerRows_(actor, record, operation, lines);
   operation.ExpectedLedgerLineIds = warehouseVoucherLineIntent_(posting.expected);
@@ -2566,6 +2570,28 @@ function warehouseVoucherErrorResult_(error, fallbackCode) {
   return purchaseResult_(false, match ? match[1] : fallbackCode, match ? match[2] : message);
 }
 
+// Prevents Google Sheets "Cannot delete all non-frozen rows" when deleting the last remaining data rows.
+function warehouseSafeDeleteRows_(sheet, startRow, count) {
+  if (!sheet || count <= 0) return;
+  var frozen = typeof sheet.getFrozenRows === 'function' ? Number(sheet.getFrozenRows() || 0) : 0;
+  var maxRows = typeof sheet.getMaxRows === 'function' ? Number(sheet.getMaxRows() || 0) : 0;
+  if (maxRows > 0 && (maxRows - count) <= frozen) {
+    var needed = frozen + 1 - (maxRows - count);
+    if (typeof sheet.insertRowsAfter === 'function') {
+      sheet.insertRowsAfter(maxRows, needed);
+    } else if (typeof sheet.insertRowAfter === 'function') {
+      for (var n = 0; n < needed; n++) sheet.insertRowAfter(maxRows + n);
+    }
+  }
+  if (typeof sheet.deleteRows === 'function') {
+    sheet.deleteRows(startRow, count);
+  } else {
+    for (var r = startRow + count - 1; r >= startRow; r--) {
+      sheet.deleteRow(r);
+    }
+  }
+}
+
 // The journal only deletes ERP records with a stable ID. Never match on display numbers.
 function deleteFestiveMovementVouchers(token, selection) {
   var lock = LockService.getScriptLock();
@@ -2635,8 +2661,7 @@ function deleteFestiveMovementVouchers(token, selection) {
       for (var i = indexes.length - 1; i >= 0;) {
         var end = indexes[i--], start = end;
         while (i >= 0 && indexes[i] === start - 1) start = indexes[i--];
-        if (typeof step.sheet.deleteRows === 'function') step.sheet.deleteRows(start, end - start + 1);
-        else for (var r = end; r >= start; r--) step.sheet.deleteRow(r);
+        warehouseSafeDeleteRows_(step.sheet, start, end - start + 1);
       }
     });
     if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush();
@@ -2666,7 +2691,7 @@ function deleteWarehouseVoucher(token, voucherIdOrCode) {
           warehouseVoucherRequireBranchAccess_(actor, v);
           deletedId = String(v.Id || '');
           deletedNumber = String(v.VoucherNumber || query);
-          sheets.vouchers.deleteRow(v._row);
+          warehouseSafeDeleteRows_(sheets.vouchers, v._row, 1);
           deleted = true;
           break;
         }
@@ -2676,7 +2701,7 @@ function deleteWarehouseVoucher(token, voucherIdOrCode) {
         for (var j = lRows.length - 1; j >= 0; j--) {
           var lineVoucherId = String(lRows[j].VoucherId || '');
           if (lineVoucherId === query || (deletedId && lineVoucherId === deletedId) || lineVoucherId === deletedNumber) {
-            sheets.lines.deleteRow(lRows[j]._row);
+            warehouseSafeDeleteRows_(sheets.lines, lRows[j]._row, 1);
           }
         }
         try {
@@ -2696,7 +2721,7 @@ function deleteWarehouseVoucher(token, voucherIdOrCode) {
           var m = note.match(/^\[([^\]]+)\]/);
           var codeInLog = m ? m[1].trim() : '';
           if (codeInLog === deletedNumber || codeInLog === query) {
-            logSheet.deleteRow(r + 1);
+            warehouseSafeDeleteRows_(logSheet, r + 1, 1);
             deleted = true;
           }
         }

@@ -689,6 +689,16 @@
         // 2. Điền thông tin User & Store tự động theo cấu hình
         updateHubUserStoreUI(preloadedUserData);
 
+        // Đồng bộ logo cấu hình hệ thống vào nút hình thoi trung tâm
+        if (typeof applyAppBrandProfile === 'function') {
+            try { applyAppBrandProfile(); } catch (e) { }
+        }
+
+        // Đảm bảo bộ hẹn giờ tự động đồng bộ 12:00 & 18:00 luôn hoạt động khi vào Dashboard
+        if (typeof initHubAutoSyncScheduler === 'function') {
+            initHubAutoSyncScheduler();
+        }
+
         const u = currentUser || localStorage.getItem('currentUser') || '';
         const s = localStorage.getItem('currentStore') || window.currentUserStore || '';
 
@@ -705,11 +715,8 @@
                 initDashboardLongPressAndDrag();
             }
 
-            // Nếu tài khoản đã tùy biến vị trí hoặc danh mục thẻ, áp dụng ngay
-            const userWidgets = getAccountDashboardWidgets();
-            const defaultWidgets = DASHBOARD_PRESETS.default;
-            const isCustomized = (userWidgets.length !== defaultWidgets.length) || userWidgets.some((id, idx) => id !== defaultWidgets[idx]);
-            if (isCustomized && typeof renderCustomizedDashboardWidgets === 'function') {
+            // Apply the account layout, including the preset on a fresh browser.
+            if (typeof renderCustomizedDashboardWidgets === 'function') {
                 renderCustomizedDashboardWidgets();
             }
             if (typeof applyIndustryModuleVisibility === 'function') {
@@ -803,36 +810,184 @@
         }
     }
 
-    // 3. REAL SYNC ACTION (CARD 2)
-    function hubSyncMasterData() {
-        const spinner = document.getElementById('hubSyncSpinner');
-        const subtext = document.getElementById('hubSyncSubtext');
-        if (spinner) spinner.classList.remove('hidden');
-        if (subtext) subtext.innerText = 'Đang đồng bộ Google Sheets...';
+    // 3. REAL SYNC ACTION (DATABASE SYNC — XÓA CACHE GIỮ WEBID & TẢI LẠI TOÀN BỘ MASTER DATA TỪ SHEET)
+    const HUB_AUTO_SYNC_SLOTS = ['12:00', '18:00'];
+    const HUB_AUTO_SYNC_SLOT_PREFIX = 'quickapp_autosync_slot_';
 
-        if (typeof showToast === 'function') {
-            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_ket_noi_google_sheets_master_data') : 'Đang kết nối Google Sheets để làm mới Master Data...', 'info');
+    function hubGetLocalDateKey_(dateObj) {
+        const d = dateObj || new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+
+    function hubParseSlotMinutes_(slotStr) {
+        const parts = String(slotStr || '').split(':');
+        const h = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10);
+        if (isNaN(h) || isNaN(m)) return -1;
+        return h * 60 + m;
+    }
+
+    function hubMarkPassedAutoSyncSlotsDone_(nowDate) {
+        try {
+            const now = nowDate || new Date();
+            const dateKey = hubGetLocalDateKey_(now);
+            const nowMins = now.getHours() * 60 + now.getMinutes();
+            HUB_AUTO_SYNC_SLOTS.forEach(slot => {
+                const slotMins = hubParseSlotMinutes_(slot);
+                if (slotMins >= 0 && nowMins >= slotMins) {
+                    localStorage.setItem(HUB_AUTO_SYNC_SLOT_PREFIX + dateKey + '_' + slot, String(Date.now()));
+                }
+            });
+        } catch (e) { }
+    }
+
+    function hubIsUserLoggedInForAutoSync_() {
+        const hasUser = !!(
+            (typeof currentUser !== 'undefined' && currentUser) ||
+            (typeof window !== 'undefined' && window.currentUser)
+        );
+        if (!hasUser) return false;
+        const loginLayerEl = document.getElementById('loginLayer');
+        if (loginLayerEl && loginLayerEl.style.display !== 'none' && document.body.classList.contains('in-login')) {
+            return false;
+        }
+        return true;
+    }
+
+    function hubCheckScheduledAutoSync_() {
+        if (!hubIsUserLoggedInForAutoSync_()) return;
+        if (window._hubSyncMasterDataBusy || window.exportSyncBusy) return;
+
+        const now = new Date();
+        const dateKey = hubGetLocalDateKey_(now);
+        const nowMins = now.getHours() * 60 + now.getMinutes();
+
+        // Tìm khung giờ cố định (12:00 / 18:00) đã đến trong ngày nhưng chưa đồng bộ
+        let dueSlot = null;
+        for (let i = 0; i < HUB_AUTO_SYNC_SLOTS.length; i++) {
+            const slot = HUB_AUTO_SYNC_SLOTS[i];
+            const slotMins = hubParseSlotMinutes_(slot);
+            if (slotMins >= 0 && nowMins >= slotMins) {
+                let done = null;
+                try {
+                    done = localStorage.getItem(HUB_AUTO_SYNC_SLOT_PREFIX + dateKey + '_' + slot);
+                } catch (e) { }
+                if (!done) {
+                    dueSlot = slot;
+                }
+            }
         }
 
-        setTimeout(() => {
-            try {
-                if (typeof loadProductsFromServer === 'function') {
-                    loadProductsFromServer();
-                } else if (typeof refreshInventoryData === 'function') {
-                    refreshInventoryData();
-                }
-            } catch (e) {
-                console.error('Sync error:', e);
-            }
+        if (dueSlot) {
+            // Đánh dấu tất cả các slot đã qua trong ngày để chỉ đồng bộ 1 lần duy nhất
+            hubMarkPassedAutoSyncSlotsDone_(now);
+            hubSyncMasterData({ silent: true, source: 'schedule_' + dueSlot });
+        }
+    }
 
-            updateHubProductCounts();
-            if (window.updateHubNotificationsBadge) window.updateHubNotificationsBadge();
-            if (spinner) spinner.classList.add('hidden');
-            if (subtext) subtext.innerText = 'Đã đồng bộ lúc ' + ((window.ERPDateTime && window.ERPDateTime.formatTime) ? window.ERPDateTime.formatTime(new Date(), { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
-            if (typeof showToast === 'function') {
-                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dong_bo_du_lieu_master_data_hoan_tat') : 'Đồng bộ dữ liệu Master Data hoàn tất!', 'success');
+    function initHubAutoSyncScheduler() {
+        if (window._hubAutoSyncSchedulerInitialized) return;
+        window._hubAutoSyncSchedulerInitialized = true;
+
+        // Kiểm tra định kỳ mỗi 30 giây theo khung giờ cố định 12:00 & 18:00
+        window._hubAutoSyncTimer = setInterval(hubCheckScheduledAutoSync_, 30 * 1000);
+
+        // Nếu tab bị ẩn / máy sleep qua khung giờ 12:00 hoặc 18:00, tự đồng bộ bù khi mở lại
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) {
+                hubCheckScheduledAutoSync_();
             }
-        }, 1200);
+        });
+    }
+    window.initHubAutoSyncScheduler = initHubAutoSyncScheduler;
+
+    function hubSyncMasterData(options) {
+        const opts = (options && typeof options === 'object') ? options : {};
+        const isSilent = !!opts.silent;
+
+        if (window._hubSyncMasterDataBusy) {
+            if (!isSilent && typeof showToast === 'function') {
+                showToast('Đang đồng bộ Database, vui lòng chờ hoàn tất...', 'info');
+            }
+            return;
+        }
+
+        const spinner = document.getElementById('hubSyncSpinner');
+        const subtext = document.getElementById('hubSyncSubtext');
+        window._hubSyncMasterDataBusy = true;
+
+        if (spinner) spinner.classList.remove('hidden');
+        if (subtext) subtext.innerText = isSilent ? 'Đang tự động đồng bộ Database...' : 'Đang xóa cache & tải Master Data...';
+
+        if (!isSilent && typeof showToast === 'function') {
+            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_ket_noi_google_sheets_master_data') : 'Đang xóa cache (giữ WebID) & tải lại toàn bộ Master Data mới nhất từ Database...', 'info');
+        }
+
+        const finishSync = (ok, count, errMsg) => {
+            window._hubSyncMasterDataBusy = false;
+            if (spinner) spinner.classList.add('hidden');
+
+            try { if (typeof updateHubProductCounts === 'function') updateHubProductCounts(); } catch (e) {}
+            try { if (typeof window.updateHubNotificationsBadge === 'function') window.updateHubNotificationsBadge(); } catch (e) {}
+
+            const timeStr = (window.ERPDateTime && window.ERPDateTime.formatTime)
+                ? window.ERPDateTime.formatTime(new Date(), { hour: '2-digit', minute: '2-digit' })
+                : new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+
+            if (ok) {
+                try { localStorage.setItem('quickapp_last_master_sync_ts', String(Date.now())); } catch (e) { }
+                hubMarkPassedAutoSyncSlotsDone_(new Date());
+
+                const countNum = Number(count) || (Array.isArray(window.productCache) ? window.productCache.length : 0);
+                const countLabel = countNum > 0
+                    ? countNum.toLocaleString(typeof i18n !== 'undefined' && i18n.currentLang === 'vi' ? 'vi-VN' : 'en-US') + ' mã • '
+                    : '';
+                if (subtext) subtext.innerText = `Đã đồng bộ (${countLabel}${timeStr})`;
+                if (!isSilent && typeof showToast === 'function') {
+                    const baseSuccess = (typeof i18n !== 'undefined' && i18n.t)
+                        ? i18n.t('dong_bo_du_lieu_master_data_hoan_tat')
+                        : 'Đồng bộ dữ liệu Master Data hoàn tất!';
+                    showToast(countNum > 0 ? `${baseSuccess} (${countNum.toLocaleString('vi-VN')} mã)` : baseSuccess, 'success');
+                }
+            } else {
+                if (subtext) subtext.innerText = 'Đồng bộ thất bại — bấm để thử lại';
+                if (!isSilent && typeof showToast === 'function') {
+                    showToast(errMsg || 'Không thể đồng bộ Master Data từ Database.', 'error');
+                }
+            }
+        };
+
+        if (typeof window.clearAndReloadMasterData === 'function') {
+            try {
+                window.clearAndReloadMasterData(function (ok, count, errMsg) {
+                    finishSync(!!ok, count, errMsg);
+                });
+            } catch (e) {
+                console.error('hubSyncMasterData error:', e);
+                finishSync(false, 0, e && e.message ? e.message : 'Lỗi đồng bộ Master Data.');
+            }
+            return;
+        }
+
+        // Fallback an toàn nếu core chưa khởi tạo clearAndReloadMasterData
+        try {
+            if (typeof window.clearAllCachedStorageExceptWebId === 'function') {
+                window.clearAllCachedStorageExceptWebId();
+            }
+            if (typeof window.loadDataWithCache === 'function') {
+                window.loadDataWithCache(true, function (ok, count, errMsg) {
+                    finishSync(!!ok, count, errMsg);
+                });
+            } else {
+                finishSync(false, 0, 'Hàm tải Master Data chưa sẵn sàng.');
+            }
+        } catch (e) {
+            console.error('hubSyncMasterData fallback error:', e);
+            finishSync(false, 0, e && e.message ? e.message : 'Lỗi đồng bộ Master Data.');
+        }
     }
 
     // 3.5 BẬT / TẮT CHẾ ĐỘ TOÀN MÀN HÌNH (FULLSCREEN TOGGLE)
@@ -3617,12 +3772,18 @@
         cashier: ['notifications', 'today_tasks', 'calendar_timeline', 'board_meeting', 'quick_pos', 'fefo_expiry', 'report_cash_flow'],
         warehouse: ['notifications', 'today_tasks', 'inventory_stock', 'fefo_expiry', 'minmax_po', 'report_slow_stock'],
         lounge: ['notifications', 'today_tasks', 'lounge_hero', 'festive_warehouse', 'food_safety_fast', 'calendar_timeline', 'board_meeting'],
-        default: ['notifications', 'assignments', 'calendar_timeline', 'today_tasks', 'lounge_hero', 'gauges_performance']
+        default: ['lounge_hero', 'festive_warehouse', 'fefo_expiry']
     };
 
     function getCurrentDashboardAccount() {
         const u = (typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || 'default_staff';
         return String(u).trim();
+    }
+
+    function getDefaultDashboardWidgets(allowWidget) {
+        const primary = DASHBOARD_PRESETS.default.filter(allowWidget);
+        if (primary.length) return primary;
+        return ['notifications', 'assignments', 'calendar_timeline', 'today_tasks', 'gauges_performance'].filter(allowWidget);
     }
 
     function getAccountDashboardWidgets() {
@@ -3647,13 +3808,7 @@
                 }
             }
         } catch (e) { }
-        const defaults = DASHBOARD_PRESETS.default.filter(allowWidget);
-        if (defaults.length < 4) {
-            ['inventory_stock', 'report_revenue_mini', 'report_cash_flow'].forEach(fallbackId => {
-                if (!defaults.includes(fallbackId) && allowWidget(fallbackId)) defaults.push(fallbackId);
-            });
-        }
-        return defaults;
+        return getDefaultDashboardWidgets(allowWidget);
     }
 
     function saveAccountDashboardWidgets(widgetIds) {
@@ -3737,8 +3892,7 @@
     function resetAccountDashboardWidgets() {
         const acct = getCurrentDashboardAccount();
         const allowWidget = (id) => (typeof isWidgetAllowedForIndustry === 'function' ? isWidgetAllowedForIndustry(id) : true);
-        const defaults = DASHBOARD_PRESETS.default.filter(allowWidget);
-        saveAccountDashboardWidgets(defaults.length > 0 ? defaults : ['notifications', 'assignments', 'calendar_timeline', 'today_tasks']);
+        saveAccountDashboardWidgets(getDefaultDashboardWidgets(allowWidget));
         renderCustomizedDashboardWidgets();
         renderWidgetConfigModalList();
         if (typeof showToast === 'function') {
@@ -3748,8 +3902,9 @@
 
     function applyWidgetPreset(presetKey) {
         const allowWidget = (id) => (typeof isWidgetAllowedForIndustry === 'function' ? isWidgetAllowedForIndustry(id) : true);
-        const presetList = (DASHBOARD_PRESETS[presetKey] || DASHBOARD_PRESETS.default).filter(allowWidget);
-        saveAccountDashboardWidgets(presetList.length > 0 ? presetList : ['notifications', 'today_tasks', 'inventory_stock', 'report_revenue_mini']);
+        const preset = Object.hasOwn(DASHBOARD_PRESETS, presetKey) ? DASHBOARD_PRESETS[presetKey] : DASHBOARD_PRESETS.default;
+        const presetList = preset.filter(allowWidget);
+        saveAccountDashboardWidgets(presetList.length > 0 ? presetList : getDefaultDashboardWidgets(allowWidget));
         renderCustomizedDashboardWidgets();
         renderWidgetConfigModalList();
         const names = {
@@ -7286,6 +7441,18 @@
                     el.alt = profile.shortName;
                 }
             });
+            const centerQuickBtn = document.getElementById('hubCenterQuickBtn');
+            const centerBrandLogo = document.getElementById('hubCenterBrandLogo');
+            if (centerQuickBtn && centerBrandLogo) {
+                if (profile.rawLogoUrl) {
+                    centerBrandLogo.src = profile.rawLogoUrl;
+                    centerBrandLogo.alt = profile.shortName || 'Logo';
+                    centerQuickBtn.classList.add('has-system-logo');
+                } else {
+                    centerBrandLogo.removeAttribute('src');
+                    centerQuickBtn.classList.remove('has-system-logo');
+                }
+            }
             document.title = profile.rawShortName
                 ? `${profile.shortName} — ${XPODS_DEFAULT_BRAND_NAME}`
                 : XPODS_DEFAULT_BRAND_NAME;
@@ -8099,6 +8266,19 @@
                 ? window.openDashboardHub
                 : (typeof openDashboardHub === 'function' ? openDashboardHub : null);
             if (openHubFn) openHubFn(res);
+
+            // Tự động đồng bộ Database mỗi khi đăng nhập & kích hoạt lịch đồng bộ cố định 12:00 / 18:00
+            if (typeof initHubAutoSyncScheduler === 'function') {
+                initHubAutoSyncScheduler();
+            }
+            if (typeof hubMarkPassedAutoSyncSlotsDone_ === 'function') {
+                hubMarkPassedAutoSyncSlotsDone_(new Date());
+            }
+            if (typeof hubSyncMasterData === 'function') {
+                setTimeout(function () {
+                    hubSyncMasterData({ silent: true, source: 'login' });
+                }, 400);
+            }
             if (typeof loadPermissionsForUser === 'function') {
                 loadPermissionsForUser(currentUser, function (success) {
                     if (success && typeof currentActiveHubModule !== 'undefined' &&
@@ -8802,9 +8982,98 @@
     }
 
 
+    const LOGIN_HERO_SLOGANS = {
+        vi: [
+            { l1: 'Quản Trị Tinh Gọn.', l2p: 'Vận Hành', l2a: 'Bứt Phá.' },
+            { l1: 'Dữ Liệu Thống Nhất.', l2p: 'Quyết Định', l2a: 'Chuẩn Xác.' },
+            { l1: 'Kết Nối Đa Chi Nhánh.', l2p: 'Tăng Trưởng', l2a: 'Bền Vững.' },
+            { l1: 'Kiểm Soát Tồn Kho.', l2p: 'Tối Ưu', l2a: 'Dòng Tiền.' },
+            { l1: 'Bán Hàng Tốc Độ.', l2p: 'Kế Toán', l2a: 'Minh Bạch.' },
+            { l1: 'Số Hóa Quy Trình.', l2p: 'Nâng Tầm', l2a: 'Hiệu Suất.' },
+            { l1: 'Vận Hành Chủ Động.', l2p: 'Mở Rộng', l2a: 'Không Giới Hạn.' },
+            { l1: 'Đồng Bộ Thời Gian Thực.', l2p: 'Kiểm Soát', l2a: 'Toàn Diện.' },
+            { l1: 'Chuẩn Hóa Nghiệp Vụ.', l2p: 'Tạo Dựng', l2a: 'Lợi Thế.' },
+            { l1: 'Nền Tảng Vững Chắc.', l2p: 'Dẫn Đầu', l2a: 'Thị Trường.' }
+        ],
+        en: [
+            { l1: 'Streamlined Control.', l2p: 'Unstoppable', l2a: 'Execution.' },
+            { l1: 'Unified Data.', l2p: 'Decisive', l2a: 'Clarity.' },
+            { l1: 'Multi-Branch Sync.', l2p: 'Sustainable', l2a: 'Growth.' },
+            { l1: 'Precision Inventory.', l2p: 'Optimized', l2a: 'Cash Flow.' },
+            { l1: 'High-Speed POS.', l2p: 'Transparent', l2a: 'Accounting.' },
+            { l1: 'Digital Workflows.', l2p: 'Elevated', l2a: 'Performance.' },
+            { l1: 'Proactive Operations.', l2p: 'Boundless', l2a: 'Scale.' },
+            { l1: 'Real-Time Visibility.', l2p: 'Complete', l2a: 'Governance.' },
+            { l1: 'Standardized Ops.', l2p: 'Competitive', l2a: 'Advantage.' },
+            { l1: 'Resilient Foundation.', l2p: 'Market', l2a: 'Leadership.' }
+        ],
+        fr: [
+            { l1: 'Gestion Agile.', l2p: 'Exécution', l2a: 'Performante.' },
+            { l1: 'Données Unifiées.', l2p: 'Décisions', l2a: 'Précises.' },
+            { l1: 'Réseau Multi-Sites.', l2p: 'Croissance', l2a: 'Durable.' },
+            { l1: 'Stocks Maîtrisés.', l2p: 'Trésorerie', l2a: 'Optimisée.' },
+            { l1: 'Vente Rapide.', l2p: 'Comptabilité', l2a: 'Fiable.' },
+            { l1: 'Processus Digitaux.', l2p: 'Efficacité', l2a: 'Renforcée.' },
+            { l1: 'Pilotage Proactif.', l2p: 'Expansion', l2a: 'Sans Limite.' },
+            { l1: 'Synchro Temps Réel.', l2p: 'Contrôle', l2a: 'Intégral.' },
+            { l1: 'Métiers Structurés.', l2p: 'Avantage', l2a: 'Décisif.' },
+            { l1: 'Socle Robuste.', l2p: 'Leadership', l2a: 'Durable.' }
+        ]
+    };
+    let loginHeroSloganIdx = 0;
+    let loginHeroSloganTimer = null;
+
+    function applyLoginHeroSlogan_(index, animate) {
+        const titleEl = document.getElementById('loginHeroSloganTitle');
+        const l1El = document.getElementById('loginHeroLine1');
+        const l2pEl = document.getElementById('loginHeroLine2Prefix');
+        const l2aEl = document.getElementById('loginHeroLine2Accent');
+        if (!titleEl || !l1El || !l2pEl || !l2aEl) return;
+
+        const lang = (window.i18n?.currentLang || localStorage.getItem('app_lang') || 'vi').toLowerCase().slice(0, 2);
+        const list = LOGIN_HERO_SLOGANS[lang] || LOGIN_HERO_SLOGANS.vi;
+        const item = list[index % list.length];
+        if (!item) return;
+
+        const updateDom = () => {
+            l1El.textContent = item.l1;
+            l2pEl.textContent = item.l2p;
+            l2aEl.textContent = item.l2a;
+        };
+
+        if (!animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            updateDom();
+            return;
+        }
+        titleEl.classList.add('is-fading');
+        setTimeout(() => {
+            updateDom();
+            titleEl.classList.remove('is-fading');
+        }, 520);
+    }
+
+    function initLoginHeroSloganRotator() {
+        const titleEl = document.getElementById('loginHeroSloganTitle');
+        if (!titleEl) return;
+        if (loginHeroSloganTimer) clearInterval(loginHeroSloganTimer);
+        applyLoginHeroSlogan_(loginHeroSloganIdx, false);
+        loginHeroSloganTimer = setInterval(() => {
+            const loginLayer = document.getElementById('loginLayer');
+            if (!loginLayer || loginLayer.style.display === 'none' || !document.body.classList.contains('in-login')) {
+                return;
+            }
+            loginHeroSloganIdx = (loginHeroSloganIdx + 1) % LOGIN_HERO_SLOGANS.vi.length;
+            applyLoginHeroSlogan_(loginHeroSloganIdx, true);
+        }, 4800);
+    }
+    if (typeof window !== 'undefined') {
+        window.initLoginHeroSloganRotator = initLoginHeroSloganRotator;
+    }
+
     // Tự động kích hoạt thương hiệu, hiển thị người dùng và lời chào khi tài liệu sẵn sàng
     if (typeof document !== 'undefined') {
         const initUserAndGreetingDisplays = function () {
+            initLoginHeroSloganRotator();
             if (typeof initAppBranding === 'function') initAppBranding();
             if (typeof updateHubBusinessGreeting === 'function') updateHubBusinessGreeting();
             if (typeof initHubVisibilityGreetingObserver === 'function') initHubVisibilityGreetingObserver();

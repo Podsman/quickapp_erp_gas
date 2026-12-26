@@ -3108,3 +3108,76 @@ test('Festive reservation: transfer modal layers above workspace, lazy export vo
     assert.equal(addedRows[0].code, 'SKU-X');
     assert.equal(addedRows[0].qty, 3);
 });
+
+test('Festive Movement Journal populates warehouse on demand when dashboard stores are empty, retries DUPLICATE_VOUCHER, and forwards allowReservedOverride', () => {
+    const savedVouchers = [];
+    const transitioned = [];
+    let duplicateReturned = false;
+    const { context: c, element: el } = createDashboardContext(
+        { success: true, stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }], vouchers: [] },
+        [],
+        {
+            warehouse: 'SITE-1_FESTIVE',
+            stock: [{ code: 'SKU-01', name: 'Hamper A', unit: 'Cái', qty: 10, pendingExportQty: 0 }]
+        }
+    );
+    const baseRunGetter = Object.getOwnPropertyDescriptor(c.google.script, 'run').get;
+    Object.defineProperty(c.google.script, 'run', {
+        configurable: true,
+        get() {
+            const runner = baseRunGetter.call(this);
+            let onSuccess = () => {};
+            let onFailure = () => {};
+            const origSucc = runner.withSuccessHandler;
+            const origFail = runner.withFailureHandler;
+            runner.withSuccessHandler = function (fn) { onSuccess = fn; return origSucc.call(this, fn); };
+            runner.withFailureHandler = function (fn) { onFailure = fn; return origFail.call(this, fn); };
+            runner.getFestiveWarehouseStores = function () {
+                onSuccess({
+                    success: true,
+                    stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }]
+                });
+            };
+            runner.warehouseSaveVoucher = function (_tok, req) {
+                savedVouchers.push(req);
+                if (!duplicateReturned) {
+                    duplicateReturned = true;
+                    onSuccess({ success: false, code: 'DUPLICATE_VOUCHER', message: 'Số chứng từ đã tồn tại.' });
+                    return;
+                }
+                onSuccess({
+                    success: true,
+                    data: { id: 'V-MJ-1', version: 1, voucherNumber: req.voucher.voucherNumber, status: 'DRAFT' }
+                });
+            };
+            runner.warehouseVoucherTransition = function (_tok, req) {
+                transitioned.push(req);
+                onSuccess({ success: true, data: { id: req.voucherId, version: 2, status: 'POSTED' } });
+            };
+            return runner;
+        }
+    });
+    const toasts = [];
+    c.showToast = (message, type) => toasts.push({ message, type });
+
+    // Open Movement Journal BEFORE refreshFestiveWarehouseDashboard has populated dashboardData.stores
+    c.openFestiveMovementJournalForm('STOCK_ADJUST', 'Điều chỉnh kiểm kê', 0);
+
+    // Must have auto-loaded stores via getFestiveWarehouseStores and updated voucher number away from -KHO-
+    assert.equal(el('festiveMJWarehouseSelect').value, 'SITE-1_FESTIVE');
+    assert.match(el('festiveMJVoucherNumber').value, /^MJTFO-SITE-1_FESTIVE-000001$/);
+
+    // Add a valid adjustment row and save with allowReservedOverride=true
+    c.festiveMJItems.length = 0;
+    c.festiveMJItems.push({ code: 'SKU-01', name: 'Hamper A', unit: 'Cái', onHand: 10, quantity: -2, price: 0, note: '' });
+    c.saveFestiveMovementJournal(false, { allowReservedOverride: true });
+
+    // First save returned DUPLICATE_VOUCHER -> automatically incremented to 000002 and succeeded
+    assert.equal(savedVouchers.length, 2);
+    assert.equal(savedVouchers[0].voucher.voucherNumber, 'MJTFO-SITE-1_FESTIVE-000001');
+    assert.equal(savedVouchers[1].voucher.voucherNumber, 'MJTFO-SITE-1_FESTIVE-000002');
+    assert.equal(transitioned.length, 1);
+    assert.equal(transitioned[0].action, 'POST');
+    assert.equal(transitioned[0].allowReservedOverride, true);
+    assert.ok(toasts.some(t => t.type === 'success'));
+});

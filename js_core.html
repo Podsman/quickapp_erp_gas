@@ -1576,7 +1576,12 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                 function clearAndReloadMasterData(callback) {
                     const generation = catalogGeneration;
-                    if (window.exportSyncBusy) return;
+                    if (window.exportSyncBusy) {
+                        if (typeof callback === 'function') {
+                            callback(false, 0, 'Hệ thống đang bận xuất dữ liệu, vui lòng thử lại sau.');
+                        }
+                        return;
+                    }
                     clearAllCachedStorageExceptWebId();
 
                     var clearIndexedDb = typeof clearProductCacheFromIndexedDB === 'function'
@@ -1964,6 +1969,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 }, 400);
                             }
                             updatePosEmptyState(true);
+                            if (typeof onReloadComplete === 'function') {
+                                onReloadComplete(false, 0, 'Không có kết nối máy chủ Database.');
+                            }
                         }
                     };
 
@@ -2049,53 +2057,47 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 };
 
                 // --- TOGGLE EXPANDABLE SIDEBAR (BẤM LOGO MỞ RỘNG KÈM TÊN CHỨC NĂNG) ---
-                function toggleHubSidebar(event) {
-                    if (event) {
-                        event.stopPropagation();
-                    }
-                    const sidebar = document.querySelector('.hub-dynamic-sidebar');
-                    const wrapper = document.querySelector('.hub-sidebar-wrapper');
+                function setHubSidebarExpanded(expanded) {
+                    const sidebar = document.getElementById('hubSidebarMenu');
                     if (!sidebar) return;
+                    sidebar.classList.toggle('expanded', expanded);
+                    sidebar.parentElement.classList.toggle('expanded', expanded);
+                    sidebar.querySelector('.hub-logo-btn')?.setAttribute('aria-expanded', String(expanded));
+                }
 
-                    const isExpanded = sidebar.classList.toggle('expanded');
-                    if (wrapper) wrapper.classList.toggle('expanded', isExpanded);
+                function toggleHubSidebar(event) {
+                    event?.stopPropagation();
+                    const sidebar = document.getElementById('hubSidebarMenu');
+                    if (!sidebar) return;
+                    setHubSidebarExpanded(!sidebar.classList.contains('expanded'));
                 }
                 window.toggleHubSidebar = toggleHubSidebar;
 
                 // Tự động thu gọn khi click ra ngoài canvas hoặc bấm phím ESC
                 document.addEventListener('click', function(e) {
-                    const sidebar = document.querySelector('.hub-dynamic-sidebar');
-                    const wrapper = document.querySelector('.hub-sidebar-wrapper');
-                    if (sidebar && sidebar.classList.contains('expanded')) {
-                        if (!sidebar.contains(e.target)) {
-                            sidebar.classList.remove('expanded');
-                            if (wrapper) wrapper.classList.remove('expanded');
-                        }
+                    const sidebar = document.getElementById('hubSidebarMenu');
+                    if (sidebar?.classList.contains('expanded') && !sidebar.contains(e.target)) {
+                        setHubSidebarExpanded(false);
                     }
                 });
 
                 document.addEventListener('keydown', function(e) {
-                    if (e.key === 'Escape') {
-                        const sidebar = document.querySelector('.hub-dynamic-sidebar');
-                        const wrapper = document.querySelector('.hub-sidebar-wrapper');
-                        if (sidebar && sidebar.classList.contains('expanded')) {
-                            sidebar.classList.remove('expanded');
-                            if (wrapper) wrapper.classList.remove('expanded');
-                        }
+                    if (e.key !== 'Escape') return;
+                    const sidebar = document.getElementById('hubSidebarMenu');
+                    if (!sidebar?.classList.contains('expanded')) return;
+                    const focusInMenu = sidebar.contains(document.activeElement);
+                    setHubSidebarExpanded(false);
+                    if (focusInMenu) {
+                        sidebar.querySelector('.hub-logo-btn')?.focus();
                     }
                 });
 
                 // Tự động điều chỉnh sidebar khi kích thước màn hình thay đổi
+                let lastHubSidebarMode;
                 function autoAdjustHubSidebarOnResize() {
-                    const sidebar = document.querySelector('.hub-dynamic-sidebar');
-                    const wrapper = document.querySelector('.hub-sidebar-wrapper');
-                    if (!sidebar) return;
-
-                    // Khi màn hình thu nhỏ dưới 1200px, tự động thu gọn sidebar mở rộng để giải phóng không gian
-                    if (window.innerWidth < 1200 && sidebar.classList.contains('expanded')) {
-                        sidebar.classList.remove('expanded');
-                        if (wrapper) wrapper.classList.remove('expanded');
-                    }
+                    const mode = window.innerWidth <= 768 ? 'mobile' : window.innerWidth <= 1200 ? 'compact' : 'wide';
+                    if (mode !== lastHubSidebarMode) setHubSidebarExpanded(false);
+                    lastHubSidebarMode = mode;
                 }
                 window.autoAdjustHubSidebarOnResize = autoAdjustHubSidebarOnResize;
                 window.addEventListener('resize', autoAdjustHubSidebarOnResize);

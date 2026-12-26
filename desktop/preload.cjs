@@ -42,7 +42,9 @@ if (isCloudDesktopFrame()) {
     readActivationCache: () => ipcRenderer.invoke('quickapp:read-activation-cache'),
     writeActivationCache: cache => ipcRenderer.invoke('quickapp:write-activation-cache', cache),
     clearActivationCache: () => ipcRenderer.invoke('quickapp:clear-activation-cache'),
-    readTenantProfile: () => ipcRenderer.invoke('quickapp:read-tenant-profile')
+    readTenantProfile: () => ipcRenderer.invoke('quickapp:read-tenant-profile'),
+    getAppVersion: () => ipcRenderer.invoke('quickapp:get-app-version'),
+    checkForUpdates: () => ipcRenderer.invoke('quickapp:check-for-updates')
   }));
 }
 
@@ -74,6 +76,8 @@ if (isGasAppFrame()) {
     readTenantProfile: () => ipcRenderer.invoke('quickapp:read-tenant-profile'),
     authenticateGoogleAccount: () => ipcRenderer.invoke('quickapp:authenticate-google'),
     createTenantSpreadsheet: () => ipcRenderer.invoke('quickapp:create-tenant-spreadsheet'),
-    saveTenantProfile: profile => ipcRenderer.invoke('quickapp:save-tenant-profile', profile)
+    saveTenantProfile: profile => ipcRenderer.invoke('quickapp:save-tenant-profile', profile),
+    getAppVersion: () => ipcRenderer.invoke('quickapp:get-app-version'),
+    checkForUpdates: () => ipcRenderer.invoke('quickapp:check-for-updates')
   }));
 }
