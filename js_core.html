@@ -2692,24 +2692,38 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     };
 
                     window.applyQuickAppClientUpdate = function () {
+                        const banner = document.getElementById('quickappVersionUpdateBanner');
+                        if (banner) {
+                            const btn = banner.querySelector('button[onclick*="applyQuickAppClientUpdate"]');
+                            if (btn) {
+                                btn.disabled = true;
+                                btn.innerHTML = '<i class="fa-solid fa-rotate fa-spin"></i><span>Đang cập nhật...</span>';
+                            }
+                        }
                         clearStaleClientCaches();
                         const freshUrl = buildFreshReloadUrl(_latestBuildInfo);
+                        let navigated = false;
                         if (freshUrl) {
-                            try {
-                                const opened = window.open(freshUrl, '_top');
-                                if (opened) return;
-                            } catch (e) {}
                             try {
                                 const a = document.createElement('a');
                                 a.href = freshUrl;
                                 a.target = '_top';
-                                a.rel = 'noopener';
+                                a.style.display = 'none';
                                 document.body.appendChild(a);
                                 a.click();
-                                return;
+                                navigated = true;
                             } catch (e) {}
+                            if (!navigated) {
+                                try {
+                                    const opened = window.open(freshUrl, '_top');
+                                    if (opened) navigated = true;
+                                } catch (e) {}
+                            }
                         }
-                        try { window.location.reload(); } catch (e) {}
+                        // Fallback nếu môi trường nhúng/Electron chặn điều hướng _top
+                        setTimeout(function () {
+                            try { window.location.reload(); } catch (e) {}
+                        }, navigated ? 1200 : 100);
                     };
 
                     window.checkQuickAppClientVersion = function (force) {

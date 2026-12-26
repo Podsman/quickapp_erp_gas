@@ -1191,6 +1191,14 @@ function createWindow(startUrl) {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedAppNavigation(url, configuredGasUrl, trustedGoogleusercontentUrl)) {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.loadURL(url).catch(error => {
+          console.error('Unable to reload app window to updated URL:', error);
+        });
+      }
+      return { action: 'deny' };
+    }
     if (isAllowedExternalPurchaseUrl(url)) {
       shell.openExternal(url).catch(error => {
         console.error('Unable to open the Podsman Enterprise license shop:', error);
