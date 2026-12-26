@@ -92,7 +92,24 @@ async function run() {
   await assertUnpackedNotLocked(effectiveOutputDir);
 
   await buildDesktop();
-  const config = createDesktopBuildConfig(process.env);
+  let repoAppConfig = {};
+  try {
+    repoAppConfig = JSON.parse(await fs.readFile(path.join(projectDir, 'desktop', 'app-config.json'), 'utf8')) || {};
+  } catch {
+    repoAppConfig = {};
+  }
+  const mergedEnv = {
+    ...process.env,
+    ...(process.env.XPODS_MINIERP_DEFAULT_MODE ? {} : (repoAppConfig.defaultMode ? { XPODS_MINIERP_DEFAULT_MODE: repoAppConfig.defaultMode } : {})),
+    ...(process.env.XPODS_MINIERP_CLOUD_API_URL ? {} : (repoAppConfig.defaultApiBaseUrl ? { XPODS_MINIERP_CLOUD_API_URL: repoAppConfig.defaultApiBaseUrl } : {})),
+    ...(process.env.XPODS_MINIERP_WEB_APP_URL ? {} : (repoAppConfig.defaultGasWebAppUrl ? { XPODS_MINIERP_WEB_APP_URL: repoAppConfig.defaultGasWebAppUrl } : {})),
+    ...(process.env.XPODS_MINIERP_GOOGLE_OAUTH_CLIENT_ID ? {} : (repoAppConfig.defaultGasOAuthClientId ? { XPODS_MINIERP_GOOGLE_OAUTH_CLIENT_ID: repoAppConfig.defaultGasOAuthClientId } : {})),
+    ...(process.env.XPODS_MINIERP_BACKEND_OWNER_EMAIL ? {} : (repoAppConfig.defaultGasBackendOwnerEmail ? { XPODS_MINIERP_BACKEND_OWNER_EMAIL: repoAppConfig.defaultGasBackendOwnerEmail } : {}))
+  };
+  const config = createDesktopBuildConfig(mergedEnv);
+  if (!config.defaultMode && config.defaultGasWebAppUrl) {
+    config.defaultMode = 'google_sheets';
+  }
   await fs.writeFile(generatedConfigPath, JSON.stringify(config, null, 2) + '\n', {
     encoding: 'utf8',
     flag: 'wx'

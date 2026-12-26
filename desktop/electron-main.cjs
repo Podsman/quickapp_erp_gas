@@ -254,7 +254,10 @@ async function ensureCloudConfigLoaded() {
   if (!loaded.connectionMode && bundled.defaultMode) {
     loaded.connectionMode = bundled.defaultMode;
   }
-  if (!existed) {
+  if (!loaded.connectionMode && loaded.gasWebAppUrl) {
+    loaded.connectionMode = 'google_sheets';
+  }
+  if (!existed || (loaded.connectionMode === 'google_sheets' && loaded.gasWebAppUrl && !readCloudConfigSync(cfgPath).connectionMode)) {
     cloudConfig = await writeCloudConfigAtomically(cfgPath, loaded);
   } else {
     cloudConfig = normalizeCloudConfig(loaded);
@@ -940,7 +943,7 @@ function registerBridgeHandlers() {
       priceRegions,
       companyProfile: nextProfile
     });
-    return { success: true, gasWebAppUrl, brandShortName, brandLogoDataUrl, businessIndustry, priceRegions };
+    return { ok: true, success: true, gasWebAppUrl, brandShortName, brandLogoDataUrl, businessIndustry, priceRegions };
   });
 
   ipcMain.handle('xpods:onboarding-save-branding', async (event, payload) => {
